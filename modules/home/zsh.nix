@@ -82,31 +82,38 @@ in
       # rejects requests lacking a per-conversation `x-opencode-session` and
       # wants a client-specific User-Agent. Strix only sends static extra
       # headers, so mint a fresh session ID per run here.
+      #
+      # Each run gets its OWN throwaway config copy via `--config`. On exit Strix
+      # rewrites its config file (persist_current) to save the env it ran with,
+      # which would bake this run's one-off session header into the shared file.
+      # That stale header is poison: it is stored as a JSON *string*, so the next
+      # plain `strix` fails to even load settings (pydantic wants a dict), and two
+      # runs exiting at once race on the same file and can corrupt it — breaking
+      # ALL future runs. Pointing each run at a private copy keeps the real
+      # ~/.strix/cli-config.json pristine, makes concurrent runs safe, and removes
+      # the need for any post-run cleanup. No docker reaping either: Strix tears
+      # down its own sandbox container on exit (runner.py, cleanup_on_exit) and
+      # only ever reuses a container by exact id on `--resume`, never a stray one,
+      # so stopped containers are inert garbage — `docker container prune` on a
+      # rainy day, not before every run (which also races a concurrent run's
+      # still-starting sandbox).
+      #
+      # PYTHONPATH points at a dir holding only our sitecustomize.py (provisioned
+      # by xdg.configFile below), which Python auto-imports at startup. It widens
+      # Caido's host-side readiness window: the default ~25s probe is sometimes
+      # missed under the scan-startup storm and the failure is cached for the whole
+      # scan, killing the proxy for hours. No Strix version exposes a knob for it,
+      # and loading the patch this way survives `uv tool upgrade`. See the file's
+      # header for the full story.
       strix() {
-        # Reap dead sandbox containers before each run. A failed Caido bootstrap
-        # (health probe gives up after 5 attempts before Caido's API is up, esp.
-        # under load) leaves a container whose caido-cli listens on 48080 but has
-        # no project, so every proxied request returns the ~9KB Caido error page
-        # ("Repository operation failed / Could not acquire a connection to the
-        # database"). These never self-clean and pile up (often OOM-killed, exit
-        # 137). Only non-running ones are removed, so a live scan is untouched.
-        if command -v docker >/dev/null; then
-          # Match the image by name (any tag: 1.3.0, 1.4.1, ...) since the
-          # --filter ancestor= filter only matches an exact name:tag or image id.
-          local dead
-          dead=$(docker ps -a --filter status=exited --filter status=dead --filter status=created \
-                   --format '{{.ID}} {{.Image}}' 2>/dev/null \
-                   | awk '/usestrix\/strix-sandbox/ {print $1}')
-          [[ -n "$dead" ]] && echo "$dead" | xargs docker rm -f >/dev/null 2>&1
-        fi
+        local cfg
+        cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
+        cp ~/.strix/cli-config.json "$cfg" 2>/dev/null || echo '{"env":{}}' >"$cfg"
+        PYTHONPATH="$HOME/.config/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}" \
         LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
-          command strix "$@"
+          command strix --config "$cfg" "$@"
         local rc=$?
-        # Strix persists every env var it saw into ~/.strix/cli-config.json, which
-        # would bake in this run's one-off session header: a stale value that also
-        # crashes a bare (non-wrapped) `strix`, since the loader won't re-parse the
-        # JSON string. Drop it again so the file only ever holds real settings.
-        python3 -c 'import json, os; p = os.path.expanduser("~/.strix/cli-config.json"); d = json.load(open(p)); (json.dump(d, open(p, "w"), indent=2) if d.get("env", {}).pop("LLM_EXTRA_HEADERS", None) is not None else None)' 2>/dev/null
+        rm -f "$cfg"
         return $rc
       }
 
@@ -138,4 +145,9 @@ in
       db-sharkfin = "clime db-tunnel --hosts --profile sharkfin-account --env sharkfin --local-port 3307";
     };
   };
+
+  # Caido readiness patch for Strix, auto-imported via PYTHONPATH from the
+  # strix() wrapper above. Its own (otherwise empty) dir is the PYTHONPATH entry
+  # so Python picks up *only* this sitecustomize.py, nothing else of ours.
+  xdg.configFile."strix/pythonpath/sitecustomize.py".source = ./strix-caido-readiness.py;
 }
