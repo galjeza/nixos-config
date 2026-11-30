@@ -117,6 +117,21 @@ in
         return $rc
       }
 
+      # strixvpn: run a scan with the sandbox routed through Mullvad (see
+      # modules/system/strix-vpn.nix, lenovo-yoga only). Rotates to a fresh
+      # random exit IP first, then runs the normal strix() with the VPN docker
+      # network — so the target sees a Mullvad IP while OpenCode (host-side)
+      # stays on the real connection. Pin a country with STRIX_VPN_COUNTRY=at.
+      # Degrades cleanly on hosts without the VPN module.
+      strixvpn() {
+        if ! command -v strix-vpn-rotate >/dev/null; then
+          echo "strixvpn: VPN not configured on this host (lenovo-yoga only)" >&2
+          return 1
+        fi
+        sudo strix-vpn-rotate "''${STRIX_VPN_COUNTRY:-}" || return 1
+        ( export STRIX_DOCKER_SANDBOX_NETWORK=strix-vpn; strix "$@" )
+      }
+
     '';
 
     shellAliases = {

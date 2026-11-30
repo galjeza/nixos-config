@@ -9,6 +9,7 @@
   imports = [
     ./hardware-configuration.nix
     ../../modules/system/common.nix
+    ../../modules/system/strix-vpn.nix
   ];
 
   networking.hostName = "lenovo-yoga";
