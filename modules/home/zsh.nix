@@ -83,6 +83,22 @@ in
       # wants a client-specific User-Agent. Strix only sends static extra
       # headers, so mint a fresh session ID per run here.
       strix() {
+        # Reap dead sandbox containers before each run. A failed Caido bootstrap
+        # (health probe gives up after 5 attempts before Caido's API is up, esp.
+        # under load) leaves a container whose caido-cli listens on 48080 but has
+        # no project, so every proxied request returns the ~9KB Caido error page
+        # ("Repository operation failed / Could not acquire a connection to the
+        # database"). These never self-clean and pile up (often OOM-killed, exit
+        # 137). Only non-running ones are removed, so a live scan is untouched.
+        if command -v docker >/dev/null; then
+          # Match the image by name (any tag: 1.3.0, 1.4.1, ...) since the
+          # --filter ancestor= filter only matches an exact name:tag or image id.
+          local dead
+          dead=$(docker ps -a --filter status=exited --filter status=dead --filter status=created \
+                   --format '{{.ID}} {{.Image}}' 2>/dev/null \
+                   | awk '/usestrix\/strix-sandbox/ {print $1}')
+          [[ -n "$dead" ]] && echo "$dead" | xargs docker rm -f >/dev/null 2>&1
+        fi
         LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
           command strix "$@"
         local rc=$?
