@@ -129,6 +129,21 @@ in
           return 1
         fi
         sudo strix-vpn-rotate "''${STRIX_VPN_COUNTRY:-}" || return 1
+        # Fail-closed preflight: send a real packet over the strix-vpn network and
+        # refuse to launch unless it comes back as a Mullvad exit IP. The
+        # killswitch already drops sandbox traffic when the tunnel is down, so a
+        # leak is structurally impossible — this also catches a misconfigured or
+        # stopped strix-vpn.service, and prints the confirmed exit for every run.
+        local probe
+        probe=$(docker run --rm --network strix-vpn curlimages/curl:8.11.1 \
+                  -s --max-time 20 https://am.i.mullvad.net/json 2>/dev/null)
+        if ! printf '%s' "$probe" | grep -q '"mullvad_exit_ip":true'; then
+          echo "strixvpn: ABORT — sandbox is NOT confirmed on Mullvad; refusing to launch." >&2
+          echo "  probe: ''${probe:-<no response>}" >&2
+          return 1
+        fi
+        echo "strixvpn: exit confirmed -> $(printf '%s' "$probe" \
+          | grep -o '\"mullvad_exit_ip_hostname\":\"[^\"]*\"' | cut -d'\"' -f4) (mullvad)"
         ( export STRIX_DOCKER_SANDBOX_NETWORK=strix-vpn; strix "$@" )
       }
 
