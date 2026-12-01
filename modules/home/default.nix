@@ -107,8 +107,8 @@
     # Both installed so switching terminals/bars between them is a
     # font-name-only change (no big font download on rebuild). Which one is
     # live is the `font` line in 'theme.nix'.
+    nerd-fonts.blex-mono
     nerd-fonts.iosevka-term
-    nerd-fonts.terminess-ttf
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed

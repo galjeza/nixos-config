@@ -134,17 +134,67 @@ let
         selection-foreground = "e0def4";
       };
     };
+
+    # oxocarbon — https://github.com/nyoom-engineering/oxocarbon.nvim
+    # The greys are IBM Carbon's grey scale (gray-100 … gray-10); base01-05 are
+    # the exact hexes oxocarbon.nvim's HSLuv blend produces, so the editor and
+    # the chrome match. Two deliberate departures from upstream:
+    #  - `muted` is Carbon gray-50 (8d8d8d), not base03 (525252): base03 is
+    #    unreadable as text on `surface`, and muted paints unfocused titles.
+    #  - The ANSI slots are semantic (red is red). oxocarbon.nvim's own
+    #    terminal_color_* puts its *blue* in red/bright-red, which turns git
+    #    deletions and shell errors blue. Oxocarbon has no yellow, so yellow
+    #    and `gold` carry its pink.
+    oxocarbon = {
+      bg = "161616";
+      surface = "393939";
+      fg = "d0d0d0";
+      muted = "8d8d8d";
+      blue = "78a9ff";
+      gold = "ff7eb6";
+      red = "ee5396";
+      green = "42be65";
+
+      terminal = {
+        background = "161616";
+        foreground = "d0d0d0";
+
+        regular0 = "262626";
+        regular1 = "ee5396";
+        regular2 = "42be65";
+        regular3 = "ff7eb6";
+        regular4 = "78a9ff";
+        regular5 = "be95ff";
+        regular6 = "08bdba";
+        regular7 = "d0d0d0";
+
+        bright0 = "525252";
+        bright1 = "ee5396";
+        bright2 = "42be65";
+        bright3 = "ff7eb6";
+        bright4 = "33b1ff";
+        bright5 = "be95ff";
+        bright6 = "3ddbd9";
+        bright7 = "f2f2f2";
+
+        cursor = "161616 d0d0d0";
+        selection-background = "393939";
+        selection-foreground = "f2f2f2";
+      };
+    };
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
-  # "vague" | "moonfly" | "duskfox"
-  active = "duskfox";
+  # "vague" | "moonfly" | "duskfox" | "oxocarbon"
+  active = "oxocarbon";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
   # window titles, swaylock and mako. Both Nerd Font packages are installed
-  # (see 'default.nix'), so swapping is this one line.
-  # "IosevkaTerm Nerd Font Mono" | "Terminess Nerd Font Mono"
-  font = "IosevkaTerm Nerd Font Mono";
+  # (see 'default.nix'), so swapping is this one line. BlexMono is IBM Plex
+  # Mono (renamed — Plex's licence reserves the name), Carbon's own typeface,
+  # so it pairs with oxocarbon's Carbon greys.
+  # "BlexMono Nerd Font Mono" | "IosevkaTerm Nerd Font Mono"
+  font = "BlexMono Nerd Font Mono";
 in
 {
   # Exposed to every other home-manager module, and to the system modules, as

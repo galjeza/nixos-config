@@ -326,11 +326,15 @@ now(function()
 		"https://github.com/rebelot/kanagawa.nvim",
 		"https://github.com/olivercederborg/poimandres.nvim",
 		"https://github.com/EdenEast/nightfox.nvim",
+		"https://github.com/nyoom-engineering/oxocarbon.nvim",
 	})
 
 	-- Default on startup; try others live with `:colorscheme <name>`.
 	-- Kanagawa ships: `kanagawa-wave`, `kanagawa-dragon`, `kanagawa-lotus` (light).
 	-- Nightfox ships: `nightfox`, `carbonfox`, `duskfox`, `nordfox`, `terafox`,
 	-- `dayfox` and `dawnfox` (light).
-	vim.cmd("colorscheme duskfox")
+	-- Oxocarbon picks its dark or light palette from 'background', so set it
+	-- first.
+	vim.o.background = "dark"
+	vim.cmd("colorscheme oxocarbon")
 end)
