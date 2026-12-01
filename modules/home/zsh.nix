@@ -143,7 +143,7 @@ in
           return 1
         fi
         echo "strixvpn: exit confirmed -> $(printf '%s' "$probe" \
-          | grep -o '\"mullvad_exit_ip_hostname\":\"[^\"]*\"' | cut -d'\"' -f4) (mullvad)"
+          | grep -o '"mullvad_exit_ip_hostname":"[^"]*"' | cut -d'"' -f4) (mullvad)"
         ( export STRIX_DOCKER_SANDBOX_NETWORK=strix-vpn; strix "$@" )
       }
 
