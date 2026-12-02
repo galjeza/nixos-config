@@ -37,7 +37,6 @@ Config.leader_group_clues = {
 	{ mode = "n", keys = "<Leader>o", desc = "+Other" },
 	{ mode = "n", keys = "<Leader>t", desc = "+Terminal" },
 
-	{ mode = "x", keys = "<Leader>g", desc = "+Git" },
 	{ mode = "x", keys = "<Leader>l", desc = "+Language" },
 }
 

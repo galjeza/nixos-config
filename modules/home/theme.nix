@@ -189,11 +189,10 @@ let
   active = "oxocarbon";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
-  # window titles, swaylock and mako. Both Nerd Font packages are installed
-  # (see 'default.nix'), so swapping is this one line. BlexMono is IBM Plex
+  # window titles, swaylock and mako. Its package has to be in `home.packages`
+  # ('default.nix'), so a swap is this line plus that one. BlexMono is IBM Plex
   # Mono (renamed — Plex's licence reserves the name), Carbon's own typeface,
   # so it pairs with oxocarbon's Carbon greys.
-  # "BlexMono Nerd Font Mono" | "IosevkaTerm Nerd Font Mono"
   font = "BlexMono Nerd Font Mono";
 in
 {

@@ -12,17 +12,6 @@ now(function()
 		"https://github.com/nvim-treesitter/nvim-treesitter-textobjects",
 	})
 
-	-- `nvim-treesitter` ships queries under `runtime/queries`. With `vim.pack`
-	-- this subdirectory is not always added automatically, so ensure it is on
-	-- runtimepath; otherwise parser starts but highlights can be missing.
-	local ts_plugin_files = vim.api.nvim_get_runtime_file("plugin/nvim-treesitter.lua", false)
-	for _, plugin_file in ipairs(ts_plugin_files) do
-		local runtime_dir = vim.fn.fnamemodify(plugin_file, ":h:h") .. "/runtime"
-		if vim.fn.isdirectory(runtime_dir) == 1 and not vim.tbl_contains(vim.opt.rtp:get(), runtime_dir) then
-			vim.opt.rtp:append(runtime_dir)
-		end
-	end
-
 	-- Define languages which will have parsers installed and auto enabled
 	-- After changing this, restart Neovim once to install necessary parsers. Wait
 	-- for the installation to finish before opening a file for added language(s).
@@ -323,14 +312,12 @@ now(function()
 	add({
 		"https://github.com/vague-theme/vague.nvim",
 		"https://github.com/bluz71/vim-moonfly-colors",
-		"https://github.com/rebelot/kanagawa.nvim",
-		"https://github.com/olivercederborg/poimandres.nvim",
 		"https://github.com/EdenEast/nightfox.nvim",
 		"https://github.com/nyoom-engineering/oxocarbon.nvim",
 	})
 
+	-- One per palette in 'modules/home/theme.nix' (nightfox carries duskfox).
 	-- Default on startup; try others live with `:colorscheme <name>`.
-	-- Kanagawa ships: `kanagawa-wave`, `kanagawa-dragon`, `kanagawa-lotus` (light).
 	-- Nightfox ships: `nightfox`, `carbonfox`, `duskfox`, `nordfox`, `terafox`,
 	-- `dayfox` and `dawnfox` (light).
 	-- Oxocarbon picks its dark or light palette from 'background', so set it

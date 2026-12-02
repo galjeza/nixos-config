@@ -14,6 +14,7 @@
     ./meld.nix
     ./neovim.nix
     ./rust.nix
+    ./strix.nix
     ./sway.nix
     ./tetrio.nix
     ./theme.nix
@@ -66,6 +67,20 @@
     indicator = osConfig.programs.kdeconnect.enable;
   };
 
+  # Clipboard history: installs cliphist and runs its two `wl-paste --watch`
+  # feeders (text, images) as user services. Mod+Shift+v in 'sway.nix' picks
+  # from it. `extraOptions` is emptied so cliphist keeps its own defaults (750
+  # entries) rather than the module's 500.
+  services.cliphist = {
+    enable = true;
+    extraOptions = [ ];
+  };
+
+  # Tray applet, only on hosts that enable bluetooth. The desktop deliberately
+  # doesn't (its Wi-Fi/BT combo card shares one antenna), and there the applet
+  # would just fail every login.
+  services.blueman-applet.enable = osConfig.hardware.bluetooth.enable;
+
   # Installs zoxide *and* wires the `eval "$(zoxide init zsh)"` hook into zsh
   # itself, so neither the package nor the init line has to be repeated here.
   programs.zoxide.enable = true;
@@ -91,7 +106,6 @@
     gcc
     nodejs_24
     python3
-    uv # `uv tool install strix-agent` (not in nixpkgs); `uv tool upgrade strix-agent`
     openssl
     prisma-engines
     pnpm
@@ -102,13 +116,10 @@
     grim
     slurp
     wl-clipboard
-    cliphist
     pavucontrol
-    # Both installed so switching terminals/bars between them is a
-    # font-name-only change (no big font download on rebuild). Which one is
-    # live is the `font` line in 'theme.nix'.
+    # The family named by the `font` line in 'theme.nix'. A different one
+    # there needs its package here.
     nerd-fonts.blex-mono
-    nerd-fonts.iosevka-term
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed
@@ -136,6 +147,5 @@
     file
     difftastic # `difft` — structural (syntax-tree) diff; wired into lazygit
     dbeaver-bin
-    wineWow64Packages.stable # 32+64-bit Wine for electron-builder --win on Linux
   ];
 }

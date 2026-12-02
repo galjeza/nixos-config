@@ -8,7 +8,9 @@
   # `envExtra` in 'zsh.nix'), so `cargo install`ed binaries still work. If a
   # project ever needs a pinned or nightly toolchain, use a per-project
   # `nix develop` shell (e.g. via `rust-overlay`) instead of layering rustup
-  # on top of this.
+  # on top of this. The same goes for crates that link system libraries
+  # (`openssl-sys` and friends): a bare `pkg-config` in `home.packages` finds
+  # nothing, the `.pc` files only exist inside a nix shell that has the library.
   #
   # `rust-analyzer` here is the nixpkgs *wrapper*, which exports RUST_SRC_PATH
   # pointing at `rustPlatform.rustLibSrc` — so "go to definition" into `Vec` or
@@ -23,10 +25,8 @@
     rust-analyzer
 
     # Cargo helpers
-    cargo-edit # `cargo add` / `cargo rm` / `cargo upgrade`
     cargo-nextest # `cargo nextest run` — faster test runner, better output
-    cargo-watch # `cargo watch -x test` — rerun on file change
-    bacon # background `cargo check`/clippy TUI
+    bacon # background `cargo check`/clippy/test TUI, reruns on file change
 
     # `Cargo.toml` language server + formatter (enabled in nvim as `taplo`)
     taplo
@@ -34,9 +34,5 @@
     # Rust exercises. `rustlings init` writes them (and a `Cargo.toml`, so
     # rust-analyzer works) into ./rustlings; progress lives in that folder.
     rustlings
-
-    # Most `*-sys` crates shell out to pkg-config to find system libs.
-    # The linker (`gcc`) and `openssl` come from 'default.nix'.
-    pkg-config
   ];
 }

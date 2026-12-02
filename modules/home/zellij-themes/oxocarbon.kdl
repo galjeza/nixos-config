@@ -1,0 +1,123 @@
+// zellij ships no oxocarbon either. duskfox.kdl's block with each
+// colour swapped for its oxocarbon.nvim counterpart, slot for slot; the
+// accent slots (no yellow in oxocarbon) carry its pink, as in 'theme.nix'.
+themes {
+	oxocarbon {
+		text_unselected {
+			base 208 208 208
+			background 22 22 22
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		text_selected {
+			base 208 208 208
+			background 57 57 57
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		ribbon_selected {
+			base 22 22 22
+			background 66 190 101
+			emphasis_0 238 83 150
+			emphasis_1 255 126 182
+			emphasis_2 190 149 255
+			emphasis_3 120 169 255
+		}
+		ribbon_unselected {
+			base 22 22 22
+			background 242 242 242
+			emphasis_0 238 83 150
+			emphasis_1 208 208 208
+			emphasis_2 120 169 255
+			emphasis_3 190 149 255
+		}
+		table_title {
+			base 66 190 101
+			background 0
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		table_cell_selected {
+			base 208 208 208
+			background 57 57 57
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		table_cell_unselected {
+			base 208 208 208
+			background 22 22 22
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		list_selected {
+			base 208 208 208
+			background 57 57 57
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		list_unselected {
+			base 208 208 208
+			background 22 22 22
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 66 190 101
+			emphasis_3 190 149 255
+		}
+		frame_selected {
+			base 66 190 101
+			background 0
+			emphasis_0 255 126 182
+			emphasis_1 61 219 217
+			emphasis_2 190 149 255
+			emphasis_3 0
+		}
+		frame_highlight {
+			base 255 126 182
+			background 0
+			emphasis_0 190 149 255
+			emphasis_1 255 126 182
+			emphasis_2 255 126 182
+			emphasis_3 255 126 182
+		}
+		exit_code_success {
+			base 66 190 101
+			background 0
+			emphasis_0 61 219 217
+			emphasis_1 22 22 22
+			emphasis_2 190 149 255
+			emphasis_3 120 169 255
+		}
+		exit_code_error {
+			base 238 83 150
+			background 0
+			emphasis_0 255 126 182
+			emphasis_1 0
+			emphasis_2 0
+			emphasis_3 0
+		}
+		multiplayer_user_colors {
+			player_1 190 149 255
+			player_2 120 169 255
+			player_3 0
+			player_4 255 126 182
+			player_5 61 219 217
+			player_6 0
+			player_7 238 83 150
+			player_8 0
+			player_9 0
+			player_10 0
+		}
+	}
+}

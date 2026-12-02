@@ -12,10 +12,21 @@
   imports = [ ../home/theme.nix ];
 
   nix = {
-    settings.experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
+    settings = {
+      experimental-features = [
+        "nix-command"
+        "flakes"
+      ];
+
+      # Neovim nightly (the overlay in 'flake.nix') is built by nix-community's
+      # CI against the overlay's own nixpkgs pin and pushed here. Without this
+      # cache every `rebuild-update` compiles neovim from source. Both lists
+      # merge with the NixOS defaults, so cache.nixos.org stays.
+      substituters = [ "https://nix-community.cachix.org" ];
+      trusted-public-keys = [
+        "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
+      ];
+    };
 
     gc = {
       automatic = true;
@@ -111,21 +122,18 @@
     ];
     shell = pkgs.zsh;
   };
-  programs.zsh.enable = true;
+  programs.zsh = {
+    enable = true;
+    # home-manager's ~/.zshrc already runs compinit; without this /etc/zshrc
+    # runs it a second time on every shell start.
+    enableGlobalCompInit = false;
+  };
 
   nixpkgs.config = {
     allowUnfree = true;
     # The Android SDK (modules/home/android.nix) is unfree *and* license-gated;
     # without this every androidenv derivation refuses to build.
     android_sdk.accept_license = true;
-  };
-
-  # OpenGL/Vulkan for Wayland compositors, plus the 32-bit side for Steam.
-  # Host-specific driver bits — Intel media drivers, NVIDIA PRIME, amdgpu
-  # early-KMS — live in the per-host configuration.
-  hardware.graphics = {
-    enable = true;
-    enable32Bit = true;
   };
 
   # GUI apps (browsers, meld, etc.) live in home.packages; keep this list to
@@ -160,9 +168,6 @@
     };
   };
 
-  # enable x11 for legacy desktop apps
-  services.xserver.enable = true;
-
   # Login via greetd + tuigreet instead of lightdm. lightdm runs its greeter on
   # a real X server (":0") and pam_systemd stamps that number onto the logind
   # session as its `Display` property. Sway's XWayland then starts while the
@@ -182,7 +187,6 @@
   # The --theme names ANSI slots, not hex: tuigreet draws on the Linux console,
   # which can only show its 16-colour palette — set from theme.nix just below.
   # Blue borders and gold keys, as sway's focus colour and split indicator.
-  services.xserver.displayManager.lightdm.enable = false;
   services.greetd = {
     enable = true;
     settings.default_session = {
@@ -214,19 +218,21 @@
     bright7
   ];
 
-  # enable sway window manager
+  # Sway. This is the only sway on the system: home-manager's
+  # `wayland.windowManager.sway.package` points back at this package (see
+  # 'modules/home/sway.nix'), so the wrapper and any `extraOptions` set on this
+  # module are what actually run. The module also turns on everything a sway
+  # session needs and that used to be spelled out here: polkit, the swaylock
+  # PAM service, XWayland, the wlr + gtk portals and `hardware.graphics`
+  # (Steam adds the 32-bit side).
   programs.sway = {
     enable = true;
-    # enable extra features in the sway wrapper
+    # Not cosmetic: swaybar renders SNI tray icons through gdk-pixbuf, which
+    # only decodes SVG when librsvg's loader is registered. The gtk wrapper
+    # sets GDK_PIXBUF_MODULE_FILE to a loader cache that includes it; without
+    # it SVG-only tray icons (blueman) fall back to sway's red ":(".
     wrapperFeatures.gtk = true;
   };
-  # swaybar renders SNI tray icons through gdk-pixbuf, which can only decode SVG
-  # if librsvg's loader module is registered. nixpkgs builds sway against librsvg
-  # but never wires up the loader cache, and the gtk wrapper only sets
-  # XDG_CURRENT_DESKTOP — so SVG-only tray icons (blueman) fall back to sway's
-  # built-in red ":(" placeholder. This cache is the merged one (all raster
-  # loaders + svg), so pointing at it does not break PNG/JPEG loading.
-  environment.sessionVariables.GDK_PIXBUF_MODULE_FILE = "${pkgs.librsvg}/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache";
 
   # nix-ld: allow dynamically linked FHS binaries (e.g. prebuilt Electron) to run.
   programs.nix-ld = {
@@ -275,7 +281,6 @@
   };
 
   # Audio via PipeWire
-  services.pulseaudio.enable = false;
   security.rtkit.enable = true;
   services.pipewire = {
     enable = true;
@@ -283,9 +288,6 @@
     alsa.support32Bit = true;
     pulse.enable = true;
   };
-
-  # PAM service required for swaylock to authenticate.
-  security.pam.services.swaylock = { };
 
   # Firmware updates via LVFS. Run `fwupdmgr refresh` then `fwupdmgr update`
   # to pull and apply BIOS / Thunderbolt / SSD firmware updates.
@@ -334,14 +336,11 @@
   };
 
   virtualisation.docker.enable = true;
-  # enable policykit so that graphical programs can request elevated privileges
-  security.polkit.enable = true;
 
-  xdg.portal = {
-    enable = true;
-    wlr.enable = true;
-    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
-  };
+  # Any graphical desktop gets speech-dispatcher by default, and with it
+  # ~650 MB of mbrola TTS voices. Nothing here uses a screen reader or
+  # browser text-to-speech.
+  services.speechd.enable = false;
 
   # This value determines the NixOS release from which the default
   # settings for stateful data, like file locations and database versions

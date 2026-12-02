@@ -36,8 +36,9 @@
   # For games, pick "nvidia" in the boot menu. That entry brings PRIME offload
   # back, and the freeze risk with it, so use it only for gaming sessions.
   #
-  # The shared `hardware.graphics.enable` lives in common.nix; only the Intel
-  # driver bits are host-specific.
+  # `hardware.graphics` itself is switched on by `programs.sway` and
+  # `programs.steam` in common.nix; only the Intel driver bits are
+  # host-specific.
   hardware.graphics.extraPackages = with pkgs; [
     intel-media-driver # VAAPI for Meteor Lake
     vpl-gpu-rt # Intel Quick Sync runtime
@@ -122,8 +123,11 @@
     # because WLR_DRM_DEVICES splits on ':' and PCI paths contain colons.
     environment.sessionVariables.WLR_DRM_DEVICES = "/dev/dri/card1";
 
-    # Sway hard-refuses to start when the proprietary NVIDIA driver is loaded;
-    # this flag bypasses that check. The iGPU still drives the display via PRIME.
+    # With the proprietary NVIDIA driver loaded, sway puts a red "Proprietary
+    # GPU drivers are not supported" swaynag bar on screen at every start
+    # (older releases refused to start at all); this flag silences it. The
+    # iGPU still drives the display via PRIME. It takes effect because
+    # home-manager runs this module's sway package — see 'modules/home/sway.nix'.
     programs.sway.extraOptions = [ "--unsupported-gpu" ];
 
     hardware.nvidia = {
@@ -173,30 +177,6 @@
   # hybrid (cross-GPU swapchain sharing fails, games die on the first frame).
   # Use the game's own Borderless Windowed mode instead — no resolution change
   # means no XWayland pointer offset, and clicks land correctly.
-
-  # ── Waydroid: Android container (for Boom Beach etc.) ───────────────────────
-  # Runs a full Android userspace in an LXC container on the host kernel via
-  # binder. Needs Wayland (Sway provides it). After a rebuild, run once:
-  #   sudo waydroid init -s GAPPS      # download image WITH Google Play
-  #   sudo systemctl start waydroid-container
-  #   waydroid session start &         # then: waydroid show-full-ui
-  # See the notes at the bottom of this section for getting Boom Beach on.
-  virtualisation.waydroid = {
-    enable = true;
-
-    # This kernel ships ONLY the nftables netfilter backend — the legacy
-    # ip_tables.ko modules don't exist. Waydroid's default waydroid-net.sh
-    # hard-prefers the `iptables-legacy` binary, so the container's network
-    # setup dies with "can't initialize iptables table `filter'". The package's
-    # `withNftables` flag builds the script to drive `nft` directly (and puts
-    # it on the script's PATH), which works with the nft_tables module we do
-    # have.
-    package = pkgs.waydroid.override { withNftables = true; };
-  };
-
-  # Boom Beach is online-only, so the container must reach the internet. The
-  # NixOS firewall would otherwise drop forwarded traffic on Waydroid's bridge.
-  networking.firewall.trustedInterfaces = [ "waydroid0" ];
 
   # ── Audio: Yoga Pro 9 16IMH9 speaker workaround ─────────────────────────────
   # The speakers hang off TAS2781 i2c smart amps, which only get their firmware
@@ -342,19 +322,16 @@
     ];
   };
 
-  # ── Laptop: lid switch + bluetooth ──────────────────────────────────────────
-  # Lid close → suspend. Docked (external monitor connected) → ignore so the
-  # machine stays up. swayidle still locks before sleep via the before-sleep hook.
-  services.logind.settings.Login = {
-    HandleLidSwitch = "suspend";
-    HandleLidSwitchExternalPower = "suspend";
-    HandleLidSwitchDocked = "ignore";
-  };
-
-  # Bluetooth + Blueman GUI (blueman-manager for pairing, blueman-applet tray)
+  # ── Bluetooth ───────────────────────────────────────────────────────────────
+  # Bluetooth + Blueman GUI (blueman-manager for pairing; the blueman-applet
+  # tray is a home-manager service keyed off this option, see
+  # 'modules/home/default.nix').
+  #
+  # The lid switch needs no config: logind's defaults already are "suspend on
+  # close, ignore while docked" (an external monitor counts as docked), and
+  # swayidle's before-sleep hook locks first.
   hardware.bluetooth = {
     enable = true;
-    powerOnBoot = true;
     settings.General.Experimental = true; # battery % reporting for some devices
   };
   services.blueman.enable = true;

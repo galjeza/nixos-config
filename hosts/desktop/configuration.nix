@@ -9,11 +9,12 @@
   networking.hostName = "desktop";
 
   # ── Graphics: AMD Radeon (Navi 33, RX 7600 XT) ──────────────────────────────
-  # Mesa (RADV + radeonsi) comes from the shared `hardware.graphics.enable` in
-  # common.nix and needs no extra driver packages — do NOT add amdvlk, it
-  # shadows RADV and is slower. This only pulls amdgpu into the initrd so the
-  # card owns the console from the start instead of handing over from
-  # simpledrm partway through boot (avoids the mode flicker at handover).
+  # Mesa (RADV + radeonsi) comes from `hardware.graphics`, which `programs.sway`
+  # and `programs.steam` in common.nix switch on, and needs no extra driver
+  # packages — do NOT add amdvlk, it shadows RADV and is slower. This only
+  # pulls amdgpu into the initrd so the card owns the console from the start
+  # instead of handing over from simpledrm partway through boot (avoids the
+  # mode flicker at handover).
   hardware.amdgpu.initrd.enable = true;
 
   # ── Gaming ──────────────────────────────────────────────────────────────────

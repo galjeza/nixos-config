@@ -9,8 +9,15 @@
 let
   c = theme.colors;
 
+  # The system's sway, not a second copy. home-manager would otherwise install
+  # its own `pkgs.sway`, which sits earlier on PATH than the NixOS one and so is
+  # what greetd launches — silently discarding everything set on
+  # `programs.sway` (the gtk wrapper in common.nix, `--unsupported-gpu` in the
+  # lenovo-yoga "nvidia" entry).
+  sway = osConfig.programs.sway.package;
+
   swaylock = "${pkgs.swaylock}/bin/swaylock";
-  swaymsg = "${pkgs.sway}/bin/swaymsg";
+  swaymsg = "${sway}/bin/swaymsg";
 
   # Same font and size for window titles and the bar — see 'theme.nix'.
   uiFont = {
@@ -34,7 +41,7 @@ let
     "3" = "3: terminal"; # quick standalone terminals, one-off commands
     "4" = "4: comms"; # Slack
     "5" = "5: db"; # DBeaver — database inspection and queries
-    "6" = "6: api"; # Bruno — REST/GraphQL API testing
+    "6" = "6: api"; # REST/GraphQL API testing
     "7" = "7: linear + github"; # Linear tickets, GitHub PRs and Issues
     "8" = "8: monitor"; # htop, logs, system health
     "9" = "9: music"; # media playback
@@ -86,7 +93,7 @@ let
     set -eu
     PATH=${
       lib.makeBinPath [
-        pkgs.sway
+        sway
         pkgs.jq
         pkgs.libnotify
       ]
@@ -130,7 +137,7 @@ let
   originGuard = pkgs.writeShellScript "sway-origin-guard" ''
     PATH=${
       lib.makeBinPath [
-        pkgs.sway
+        sway
         pkgs.jq
       ]
     }:$PATH
@@ -145,24 +152,6 @@ let
     }
     fix
     swaymsg -t subscribe -m '["output"]' | while read -r _; do fix; done
-  '';
-
-  # AnyDesk hardcodes DISPLAY=:0 for its child processes. When sway's
-  # Xwayland lands on :1 (or later), those children fail with "Cannot open
-  # display" and AnyDesk auto-shuts-down. Point /tmp/.X11-unix/X0 at
-  # whichever socket Xwayland actually picked.
-  xwaylandX0Symlink = pkgs.writeShellScript "xwayland-x0-symlink" ''
-    shopt -s nullglob
-    for _ in $(seq 1 30); do
-      if [ -S /tmp/.X11-unix/X0 ]; then exit 0; fi
-      for sock in /tmp/.X11-unix/X[0-9]*; do
-        if [ -S "$sock" ]; then
-          ln -sf "$sock" /tmp/.X11-unix/X0
-          exit 0
-        fi
-      done
-      sleep 0.5
-    done
   '';
 in
 {
@@ -216,6 +205,7 @@ in
   };
   wayland.windowManager.sway = {
     enable = true;
+    package = sway;
     extraConfig = ''
       # Steam/Proton games run under XWayland and auto-fullscreen so the window
       # maps 1:1 to the output. Combined with the internal panel being pinned
@@ -411,18 +401,10 @@ in
         "Escape" = "mode default";
       };
 
-      # blueman-applet is only installed on hosts that enable bluetooth. The
-      # desktop deliberately doesn't (its Wi-Fi/BT combo card shares one
-      # antenna), so autostarting it there would just fail every login.
-      startup = [
-        { command = "wl-paste --type text --watch cliphist store"; }
-        { command = "wl-paste --type image --watch cliphist store"; }
-      ]
-      ++ lib.optional osConfig.hardware.bluetooth.enable { command = "blueman-applet"; }
-      ++ [
-        { command = "${xwaylandX0Symlink}"; }
-        { command = "${originGuard}"; }
-      ];
+      # Everything else that starts with the session (cliphist, blueman-applet,
+      # mako, kdeconnect, the polkit agent) is a systemd user service — see
+      # 'default.nix'.
+      startup = [ { command = "${originGuard}"; } ];
 
       bars = [
         {
