@@ -65,7 +65,18 @@
       ];
     in
     {
-      nixosConfigurations = nixpkgs.lib.genAttrs hosts mkHost;
+      nixosConfigurations = (nixpkgs.lib.genAttrs hosts mkHost) // {
+        # Disposable, egress-locked attack VM (adversary-emulation opsec).
+        # Separate recipe ON PURPOSE: it must NOT pull in the desktop
+        # common.nix or home-manager — it's a minimal, neutral, throwaway box.
+        #   nixos-rebuild build-vm --flake ~/nixos-config#redteam-vm
+        #   ./result/bin/run-ops-vm
+        # See modules/system/redteam-vm.nix for the host-side prerequisites.
+        redteam-vm = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [ ./modules/system/redteam-vm.nix ];
+        };
+      };
 
       # `nix fmt` formats the whole tree. nixfmt-tree is the treefmt wrapper
       # around nixfmt (the RFC-166 formatter, formerly `nixfmt-rfc-style`) —

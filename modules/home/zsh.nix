@@ -7,6 +7,24 @@ let
   # than the expanded home-manager path.
   flakeDir = "$HOME/nixos-config";
   nixosRebuild = action: "sudo nixos-rebuild ${action} --flake ${flakeDir}";
+
+  # Red-team attack VM (modules/system/redteam-vm.nix). build-vm needs NO sudo,
+  # and its writable overlay (ops.qcow2) + `result` symlink live in ~/ops.
+  opsDir = "$HOME/ops";
+  buildVm = "nixos-rebuild build-vm --flake ${flakeDir}#redteam-vm";
+
+  # Headless VM access. The box is reachable at host 127.0.0.1:2222 -> guest :22
+  # (forwardPorts in redteam-vm.nix). It's a disposable VM with a host key that
+  # changes on `vm-reset`, so skip known_hosts entirely rather than nag.
+  sshOpts = "-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR";
+  # X11 forwarding (`-Y`) is always on, so a GUI app in the VM (Firefox) can draw
+  # on your sway desktop whenever you want — just `firefox &` inside the box. (No
+  # overhead when unused; the channel only carries pixels once a window opens.)
+  sshVm = "ssh -Y ${sshOpts} operator@localhost";
+  # Boot headless and fully detached (setsid), console -> ~/ops/vm.log, so the
+  # terminal is free and QEMU survives this shell. Then wait for guest sshd.
+  # zsh has no /dev/tcp, so the port probe runs in bash (always present on NixOS).
+  vmUp = "( cd ${opsDir} && setsid ./result/bin/run-ops-vm </dev/null >${opsDir}/vm.log 2>&1 & ) && echo 'ops VM booting (log: ${opsDir}/vm.log)…' && bash -c 'for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && exec 3>&- && exit 0; sleep 1; done; exit 1'";
 in
 {
   programs.zsh = {
@@ -86,6 +104,25 @@ in
       rebuild-boot = nixosRebuild "boot";
 
       rebuild-update = "nix flake update --flake ${flakeDir} && ${nixosRebuild "switch"}";
+
+      # Attack-VM helpers (mirror the rebuild family). The VM is HEADLESS: these
+      # boot it detached in the background (console -> ~/ops/vm.log) and drop you
+      # straight into an SSH session — no QEMU GUI window, no log spam, and the
+      # box keeps running after you log out (reconnect with `vm-ssh`).
+      #   vm        (re)build onto the SAME disk + boot + ssh in. Config changes
+      #             apply; overlay state (Strix install, editor, etc.) is kept.
+      #   vm-build  build only, don't boot.
+      #   vm-ssh    reconnect to the running box (X11 forwarded — `firefox &`
+      #             pops a GUI browser that renders here but runs in the VM).
+      #   vm-stop   power it off (graceful, with a hard-kill fallback).
+      #   vm-reset  wipe the overlay for a pristine box next boot.
+      # Needs ~/.config/redteam/secrets set up first (wg0.conf) — see the header
+      # of redteam-vm.nix.
+      vm = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
+      vm-build = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} )";
+      vm-ssh = sshVm;
+      vm-stop = "${sshVm} 'sudo poweroff' 2>/dev/null; sleep 1; pkill -f ops.qcow2 2>/dev/null; echo 'ops VM stopped'";
+      vm-reset = "rm -f ${opsDir}/ops.qcow2 && echo 'wiped ops.qcow2 — next run is a fresh box'";
 
       playwright-shell = "nix shell github:pietdevries94/playwright-web-flake#playwright-test";
 
