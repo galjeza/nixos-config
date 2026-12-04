@@ -66,6 +66,16 @@
     gui.enable = true;
   };
 
+  # Tailscale: a private network between the two hosts, at home or away. The
+  # laptop uses the desktop's GPU through it (Ollama, as `desktop` via
+  # MagicDNS; see hosts/desktop/configuration.nix). Log in once per machine
+  # with `sudo tailscale up`. openFirewall opens its UDP port so the hosts
+  # connect directly instead of through Tailscale's relays.
+  services.tailscale = {
+    enable = true;
+    openFirewall = true;
+  };
+
   # /etc/hosts as a real, writable file instead of a symlink into the read-only
   # store. Lime's `clime db-tunnel --hosts` points the RDS hostname at 127.0.0.1
   # with `sudo tee /etc/hosts` while the tunnel runs (so TLS hostname checks

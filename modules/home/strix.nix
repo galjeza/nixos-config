@@ -76,7 +76,30 @@
       fi
       echo "strixvpn: exit confirmed -> $(printf '%s' "$probe" \
         | grep -o '"mullvad_exit_ip_hostname":"[^"]*"' | cut -d'"' -f4) (mullvad)"
-      ( export STRIX_DOCKER_SANDBOX_NETWORK=strix-vpn; strix "$@" )
+      # DNS-leak preflight — fail CLOSED. TCP egress being tunneled is NOT
+      # enough: on the strix-vpn docker net the container's embedded resolver
+      # (127.0.0.11) forwards upstream from the HOST netns, so lookups leak to
+      # the real ISP resolver unless the sandbox is given an explicit --dns
+      # (STRIX_DOCKER_SANDBOX_DNS, pinned into the container by the sitecustomize
+      # patch; the strix-vpn :53 DNAT then tunnels it). Prove that end-to-end:
+      # the sandbox's resolver egress must differ from THIS host's real one.
+      # Self-calibrating (no hardcoded IP); edns.ip-api.com echoes the resolver
+      # that looked it up, and its per-request subdomain defeats DNS caching.
+      local sbdns host_dns vpn_dns
+      sbdns=10.64.0.1
+      # edns.ip-api.com returns pretty-printed JSON ("ip": "x"), so strip
+      # whitespace before matching or the grep finds nothing (=> false "<none>").
+      host_dns=$(curl -sL --max-time 10 https://edns.ip-api.com/json 2>/dev/null \
+                   | tr -d ' \n' | grep -o '"ip":"[^"]*"' | head -1 | cut -d'"' -f4)
+      vpn_dns=$(docker run --rm --network strix-vpn --dns "$sbdns" curlimages/curl:8.11.1 \
+                  -sL --max-time 20 https://edns.ip-api.com/json 2>/dev/null \
+                  | tr -d ' \n' | grep -o '"ip":"[^"]*"' | head -1 | cut -d'"' -f4)
+      if [ -z "$vpn_dns" ] || [ "$vpn_dns" = "$host_dns" ]; then
+        echo "strixvpn: ABORT — DNS leak or no tunnel DNS (sandbox=''${vpn_dns:-<none>} host=''${host_dns:-<none>}); refusing to launch." >&2
+        return 1
+      fi
+      echo "strixvpn: DNS via tunnel -> $vpn_dns (host resolver $host_dns)"
+      ( export STRIX_DOCKER_SANDBOX_NETWORK=strix-vpn STRIX_DOCKER_SANDBOX_DNS="$sbdns"; strix "$@" )
     }
   '';
 

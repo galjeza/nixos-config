@@ -30,6 +30,9 @@
 #   mkdir -p ~/.config/redteam/secrets ~/ops/current
 #   # drop a wg-quick config named wg0.conf into the secrets dir:
 #   #   ~/.config/redteam/secrets/wg0.conf   (Interface + Peer, DNS = 10.64.0.1)
+#   # Strix -> OpenCode, mirrored from the laptop so the agent works out of the box:
+#   #   ~/.config/redteam/secrets/strix-cli-config.json  (copy of ~/.strix/cli-config.json)
+#   #   ~/.config/redteam/secrets/env   (one line: export OPENCODE_API_KEY=...)
 #   # ~/ops/current is your per-engagement loot dir (rotate/encrypt/shred it).
 #
 # This config is a VM ONLY — it imports the qemu-vm profile directly so it
@@ -126,6 +129,21 @@ in
   networking.domain = "";
   time.timeZone = "UTC"; # don't leak your real locale/offset
   i18n.defaultLocale = "en_US.UTF-8";
+
+  # Your host terminal is `foot`, so your interactive shell exports TERM=foot and
+  # ssh forwards that value into the guest. This lean image ships no `foot`
+  # terminfo entry, so ncurses apps (zellij, strix, nvim) can't resolve the
+  # terminal's capabilities and fall back to a monochrome profile — the symptom
+  # being strix's subagent status rendering all-white instead of green/red. Ship
+  # the full terminfo DB so the guest recognises foot (and kitty/alacritty/etc.).
+  environment.enableAllTerminfo = true;
+
+  # foot's terminfo advertises 256 colors, which covers strix/zellij/nvim. But
+  # 24-bit truecolor is signalled by $COLORTERM, and ssh does NOT forward it — so
+  # it's lost at the guest boundary and truecolor themes quantize to 256. This
+  # box is only ever reached over ssh from foot (which IS truecolor), so declaring
+  # it here is accurate and gives full 24-bit without depending on ssh env passing.
+  environment.variables.COLORTERM = "truecolor";
 
   # A throwaway operator account (no personal keys, no personal git identity).
   users.mutableUsers = false;
@@ -254,6 +272,19 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.wireguard-tools}/bin/wg-quick up /run/ops-secrets/wg0.conf";
+      # Force PersistentKeepalive on every wg0 peer after bring-up. Without it,
+      # QEMU user-mode NAT drops the tunnel's UDP mapping during any lull, so the
+      # tunnel silently dies — and because DNS is pinned to the in-tunnel resolver
+      # (10.64.0.1), the first symptom is "Temporary failure in name resolution"
+      # and Strix loses the LLM. Mullvad's wg-quick configs often omit keepalive,
+      # so set it here rather than depend on the out-of-repo wg0.conf. (vpn-rotate
+      # already sets it on any relay it switches to, so this only covers the seed
+      # peer from the conf.)
+      ExecStartPost = "${pkgs.writeShellScript "wg0-keepalive" ''
+        for p in $(${pkgs.wireguard-tools}/bin/wg show wg0 peers); do
+          ${pkgs.wireguard-tools}/bin/wg set wg0 peer "$p" persistent-keepalive 25
+        done
+      ''}";
       ExecStop = "${pkgs.wireguard-tools}/bin/wg-quick down /run/ops-secrets/wg0.conf";
     };
   };
@@ -303,9 +334,14 @@ in
   ];
 
   # `opcheck` — confirm the tunnel exit before you touch anything.
+  # Capture curl's body AND exit status explicitly: piping straight into jq hid
+  # the failure case, because jq on empty input (curl got nothing = tunnel down)
+  # exits 0, so the `|| echo "no egress"` fallback never fired and opcheck
+  # printed NOTHING — looking like a no-op instead of telling you wg0 is down.
   environment.shellAliases.opcheck = ''
-    curl -s --max-time 15 https://am.i.mullvad.net/json | jq -r \
-      'if .mullvad_exit_ip then "EXIT OK -> \(.mullvad_exit_ip_hostname) (\(.country))" else "NOT ON MULLVAD — do not operate" end' \
+    __r=$(curl -s --max-time 15 https://am.i.mullvad.net/json) && [ -n "$__r" ] \
+      && printf '%s' "$__r" | jq -r \
+        'if .mullvad_exit_ip then "EXIT OK -> \(.mullvad_exit_ip_hostname) (\(.country))" else "NOT ON MULLVAD — do not operate" end' \
       || echo "no egress (tunnel down = fail-closed, this is expected when wg0 is down)"
   '';
   environment.shellAliases.vpnrotate = "sudo vpn-rotate";
@@ -313,16 +349,80 @@ in
   environment.shellAliases.rotateoff = "sudo systemctl stop vpn-rotate.timer && echo 'auto-rotate OFF'";
 
   # ── Strix (AI pentest agent) ─────────────────────────────────────────────────
-  # Not in nixpkgs: run `uv tool install strix-agent` ONCE after first boot (the
-  # tunnel must be up). Docker is its sandbox runtime. Because the whole VM is the
-  # tunnel boundary we DON'T need the host's strix-vpn network split — Strix uses
-  # the default Docker network and its containers are fail-closed by the forward
-  # killswitch above. The OpenCode key comes from the shared secrets mount.
+  # Not in nixpkgs. It is installed AUTOMATICALLY on first boot by the
+  # strix-install service below (no manual `uv tool install`). Docker is its
+  # sandbox runtime. Because the whole VM is the tunnel boundary we DON'T need the
+  # host's strix-vpn network split — Strix uses the default Docker network and its
+  # containers are fail-closed by the forward killswitch above. The OpenCode key
+  # (OPENCODE_API_KEY) comes from the shared secrets mount, sourced above.
   virtualisation.docker.enable = true;
 
+  # nix-ld: `uv tool install strix-agent` downloads a prebuilt, generic-linux
+  # CPython and installs manylinux wheels (pydantic-core, etc.) — all dynamically
+  # linked FHS binaries. NixOS can't exec those without nix-ld, so WITHOUT this
+  # strix-install dies with "Could not start dynamically linked executable" and
+  # strix never lands in ~/.local/bin. The laptop has nix-ld via common.nix (not
+  # imported here). This is the CLI subset uv's CPython and Strix's wheels need —
+  # no GUI stack (Caido and the browser run in-container / are nixpkgs-linked).
+  programs.nix-ld = {
+    enable = true;
+    libraries = with pkgs; [
+      stdenv.cc.cc.lib
+      glibc
+      zlib
+      openssl
+      libffi
+      ncurses
+      readline
+      bzip2
+      xz
+      sqlite
+      util-linux
+      glib
+      libxml2
+      libxslt
+    ];
+  };
+
+  # Install strix-agent on first boot (and again automatically after `vm-reset`,
+  # since /home is wiped with the overlay). It lands in ~/.local/bin and persists
+  # across reboots within an engagement. Runs AFTER the tunnel so the PyPI pull
+  # egresses via Mullvad; if the tunnel is down it fails and retries next boot.
+  # On a fresh box give it a minute before the first `strix` (watch with
+  # `systemctl status strix-install`).
+  systemd.services.strix-install = {
+    description = "Install strix-agent (uv tool) on first boot";
+    after = [
+      "redteam-vpn.service"
+      "network-online.target"
+    ];
+    wants = [
+      "redteam-vpn.service"
+      "network-online.target"
+    ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "operator";
+      RemainAfterExit = true;
+    };
+    environment = {
+      HOME = "/home/operator";
+      SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+      # Pin the interpreter uv fetches to 3.12 (what the laptop runs strix on);
+      # uv otherwise grabs the newest (3.15), which Strix isn't proven against.
+      UV_PYTHON = "3.12";
+    };
+    path = [ pkgs.uv ];
+    script = ''
+      if [ ! -x "$HOME/.local/bin/strix" ]; then
+        uv tool install strix-agent
+      fi
+    '';
+  };
+
   # Reuse the exact Caido-readiness patch from the home setup (single source).
-  environment.etc."strix/pythonpath/sitecustomize.py".source =
-    ../home/strix-caido-readiness.py;
+  environment.etc."strix/pythonpath/sitecustomize.py".source = ../home/strix-caido-readiness.py;
 
   # Link ~/.strix/cli-config.json to the host-provided key: drop it at
   # ~/.config/redteam/secrets/strix-cli-config.json on the host.
@@ -336,6 +436,10 @@ in
   # fresh OpenCode session header per run, and the Caido patch on PYTHONPATH.
   environment.interactiveShellInit = ''
     export PATH="$HOME/.local/bin:$PATH" # uv tool install lands here
+    # OpenCode key (and any other strix env) from the host secrets mount, so the
+    # strix() child inherits OPENCODE_API_KEY exactly like the laptop does from
+    # ~/.config/secrets/env. The file is `export OPENCODE_API_KEY=...`.
+    [ -r /run/ops-secrets/env ] && . /run/ops-secrets/env
     strix() {
       local cfg
       cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
@@ -394,14 +498,14 @@ in
     preferences = {
       "media.peerconnection.enabled" = false; # no WebRTC local-IP leak
       "browser.safebrowsing.malware.enabled" = false; # never hand the target's
-      "browser.safebrowsing.phishing.enabled" = false; #   URLs to Google Safe
-      "browser.safebrowsing.downloads.enabled" = false; #   Browsing
+      "browser.safebrowsing.phishing.enabled" = false; # URLs to Google Safe
+      "browser.safebrowsing.downloads.enabled" = false; # Browsing
       "geo.enabled" = false; # no geolocation
       "network.prefetch-next" = false; # no speculative fetches that
-      "network.dns.disablePrefetch" = true; #   dodge the proxy or tip off
-      "network.predictor.enabled" = false; #   the target before you click
+      "network.dns.disablePrefetch" = true; # dodge the proxy or tip off
+      "network.predictor.enabled" = false; # the target before you click
       "network.captive-portal-service.enabled" = false; # no Mozilla beacons
-      "network.connectivity-service.enabled" = false; #   leaking outside the op
+      "network.connectivity-service.enabled" = false; # leaking outside the op
       "toolkit.telemetry.enabled" = false;
       "datareporting.healthreport.uploadEnabled" = false;
       "extensions.pocket.enabled" = false;
@@ -425,7 +529,12 @@ in
   # ── VM sizing / console ─────────────────────────────────────────────────────
   virtualisation.memorySize = 4096;
   virtualisation.cores = 4;
-  virtualisation.diskSize = 8192;
+  # Root overlay (ops.qcow2) cap. 8 GB was too small: Docker's Strix-sandbox +
+  # Caido images, the uv-installed CPython 3.12 + strix-agent wheels, and the
+  # per-scan ~/strix_runs all land here and filled it (ENOSPC mid-scan). The
+  # qcow2 is sparse/thin-provisioned, so this larger virtual size only costs host
+  # disk as it's actually used — raise further if big engagements need it.
+  virtualisation.diskSize = 51200; # 50 GiB
   virtualisation.graphics = false; # headless: no GUI window, no console spam — SSH in (above)
 
   # Hush the store copy of the disk image path; keep the overlay in the cwd.

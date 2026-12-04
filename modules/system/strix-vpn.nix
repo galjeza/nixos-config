@@ -18,6 +18,13 @@
 #     host<->Caido path is NOT sent into the tunnel.
 #   - strix-vpn-rotate: pick a random Mullvad server and repoint wg-strix at it;
 #     the strixvpn wrapper runs it (via sudo) before each scan for a fresh IP.
+#   - strix-vpn-health: a 60s watchdog that re-rotates ONLY when egress is truly
+#     dead. WireGuard never fails over a dead relay — it keeps sending to the
+#     same endpoint forever — so a long or `--resume`d scan loses egress with no
+#     recovery (the route stays valid; packets just blackhole). The watchdog
+#     detects that and rotates to a live relay. It is a NO-OP while the tunnel is
+#     healthy and while no sandbox is attached, so a stealth exit IP is left put
+#     and the Mullvad API isn't polled — it acts only when egress is already gone.
 #
 # The wg-strix private key was auto-registered with Mullvad as its own device
 # ("epic puma") and lives outside the repo in ~/.config/secrets/wg-strix.key.
@@ -181,5 +188,75 @@ in
           -j DNAT --to-destination ${mullvadDns}:53 2>/dev/null || true
       done
     '';
+  };
+
+  # ── Self-heal: rotate ONLY when egress is actually dead ─────────────────────
+  # WireGuard silently keeps hammering a dead relay's endpoint, so a long/resumed
+  # scan can lose egress mid-run with no recovery (route valid, packets blackhole;
+  # DNS keeps resolving via Docker's host-side resolver, which is why it looks
+  # like "egress down but DNS up"). This watchdog brings it back. It is careful
+  # NOT to churn a healthy tunnel: it bails unless a sandbox is actually on the
+  # bridge AND the handshake is stale, and even then only rotates once it has
+  # confirmed the relay is truly unreachable — so a stable stealth exit is kept.
+  systemd.services.strix-vpn-health = {
+    description = "Self-heal the strix-vpn tunnel (rotate only on dead egress)";
+    after = [ "strix-vpn.service" ];
+    wants = [ "strix-vpn.service" ];
+    path = [
+      rotate
+      pkgs.wireguard-tools
+      pkgs.curl
+      pkgs.iproute2
+      pkgs.coreutils
+      pkgs.gawk
+    ];
+    # curl → api.mullvad.net / am.i.mullvad.net is TLS; a bare systemd unit has
+    # no CA bundle in its env, so point it at the system one or every probe
+    # false-fails and the watchdog rotates in a loop.
+    environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+    serviceConfig.Type = "oneshot";
+    script = ''
+      set -u
+      # No tunnel/peer yet (boot race, or wg-strix down) → nothing to heal.
+      wg show wg-strix >/dev/null 2>&1 || exit 0
+      # Only while the sandbox is in use: a veth is enslaved to the bridge. Idle
+      # + dead relay is harmless, so don't rotate the exit IP for nobody.
+      ip link show master ${bridge} 2>/dev/null | grep -q . || exit 0
+
+      # Fast local check: a fresh handshake means the relay is alive. With
+      # persistentKeepalive the handshake refreshes inside this window even when
+      # idle, so a stale one is a strong dead-relay signal — no egress needed.
+      now=$(date +%s)
+      hs=$(wg show wg-strix latest-handshakes | awk '{print $2}' | sort -n | tail -1)
+      if [ -n "''${hs:-}" ] && [ "$hs" -ne 0 ] && [ $(( now - hs )) -lt 180 ]; then
+        exit 0
+      fi
+
+      # Stale/never handshaked. Send one packet over the tunnel (forces a WG
+      # handshake) and confirm real egress. Binding to wg-strix tests the tunnel
+      # itself regardless of the main routing table.
+      if curl -fsS --interface wg-strix --max-time 8 \
+           https://am.i.mullvad.net/json >/dev/null 2>&1; then
+        exit 0
+      fi
+      # curl failed, but did the handshake just complete? (relay alive, API blip)
+      # Ground-truth on the handshake, not on the HTTP call, before churning IP.
+      sleep 2
+      hs2=$(wg show wg-strix latest-handshakes | awk '{print $2}' | sort -n | tail -1)
+      if [ -n "''${hs2:-}" ] && [ "$hs2" -ne 0 ] && [ $(( $(date +%s) - hs2 )) -lt 25 ]; then
+        exit 0
+      fi
+
+      echo "strix-vpn-health: egress dead (handshake age $(( now - ''${hs:-0} ))s) — rotating relay" >&2
+      strix-vpn-rotate
+    '';
+  };
+  systemd.timers.strix-vpn-health = {
+    description = "Probe strix-vpn egress every minute; self-heal if dead";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "60s";
+    };
   };
 }

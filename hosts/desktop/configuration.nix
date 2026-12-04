@@ -4,9 +4,21 @@
   imports = [
     ./hardware-configuration.nix
     ../../modules/system/common.nix
+    ../../modules/system/ollama.nix
   ];
 
   networking.hostName = "desktop";
+
+  # ── Local LLM server for the laptop ─────────────────────────────────────────
+  # The RX 7600 XT has 16 GB of VRAM, twice the laptop's 4070, so it keeps far
+  # more of the model on the GPU. Models and settings are shared
+  # (modules/system/ollama.nix); this box also serves them to the laptop over
+  # Tailscale, which reaches it as http://desktop:11434 (the "Ollama (desktop)"
+  # provider in opencode). Ollama has no authentication, so it listens on every
+  # interface but the firewall only admits the port on tailscale0: only the
+  # tailnet's own devices can reach it, never the LAN.
+  services.ollama.host = "0.0.0.0";
+  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 11434 ];
 
   # ── Graphics: AMD Radeon (Navi 33, RX 7600 XT) ──────────────────────────────
   # Mesa (RADV + radeonsi) comes from `hardware.graphics`, which `programs.sway`
