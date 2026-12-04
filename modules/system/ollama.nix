@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 # ── Local LLM for opencode ──────────────────────────────────────────────────
 # Shared by both hosts. Ollama listens on :11434 and opencode talks to its
@@ -13,24 +13,25 @@
 # GPUs unless OLLAMA_IGPU_ENABLE=1, so without a discrete card it runs on the
 # CPU.
 #
-# qwen3.6:35b-a3b-coding is a MoE with ~3B active parameters, so it is usable
-# even with 8 GB of VRAM. The VRAM/RAM split needs no setting: Ollama leaves
-# -ngl unset, and its bundled llama-server's `--fit` (default on) keeps the
-# attention/dense weights and KV cache in VRAM and spills MoE expert weights to
-# system RAM until it fits. Forcing `LLAMA_ARG_N_CPU_MOE` would override that.
-# It is tagged for tool calling, which opencode's agent loop needs.
+# ONE set of weights, two names. We pull huihui_ai/Qwen3.6-abliterated:35b-a3b
+# — Qwen3.6 (a MoE with ~3B active parameters, so usable even on 8 GB of VRAM)
+# with its refusals abliterated, tagged for the tool calling opencode's agent
+# loop needs. From it, ollama-create-coding.service builds
+# `qwen3.6-abliterated-coding`, the SAME weights with coding-tuned sampling
+# (see the Modelfile in ./ollama/). That derived model is what opencode uses;
+# it shares the base's 24 GB weight blob on disk, so keeping both costs nothing.
+# The VRAM/RAM split needs no setting: Ollama leaves -ngl unset, and its bundled
+# llama-server's `--fit` (default on) keeps the attention/dense weights and KV
+# cache in VRAM and spills MoE expert weights to system RAM until it fits.
+# Forcing `LLAMA_ARG_N_CPU_MOE` would override that.
 #
-# huihui_ai/Qwen3.6-abliterated:35b-a3b is the same base model with its
-# refusals abliterated (the general model, not the -coding tune), so the same
-# VRAM/RAM split and context settings below apply to it unchanged.
+# Do NOT set services.ollama.syncModels: it deletes any model not in loadModels,
+# which would wipe the derived coding model on every rebuild.
 {
   services.ollama = {
     enable = true;
     package = pkgs.ollama-vulkan;
-    loadModels = [
-      "qwen3.6:35b-a3b-coding"
-      "huihui_ai/Qwen3.6-abliterated:35b-a3b"
-    ];
+    loadModels = [ "huihui_ai/Qwen3.6-abliterated:35b-a3b" ];
     environmentVariables = {
       # Ollama's default context is too small for opencode, whose system prompt
       # and tool definitions alone use ~10k tokens. Only 10 of the model's 42
@@ -43,5 +44,40 @@
       OLLAMA_KV_CACHE_TYPE = "q8_0"; # needs flash attention
       OLLAMA_FLASH_ATTENTION = "1";
     };
+  };
+
+  # Build the coding-tuned model from the pulled base, declaratively, so it
+  # survives a from-scratch install instead of being a hand-made `ollama create`
+  # that only lives on one disk. Runs after the base is pulled; idempotent, so
+  # it re-asserts the model on every boot/rebuild. `ollama create` only writes a
+  # small manifest over the shared blob, so it is fast and adds no disk.
+  systemd.services.ollama-create-coding = {
+    description = "Build the qwen3.6-abliterated-coding Ollama model from its Modelfile";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "ollama.service"
+      "ollama-model-loader.service"
+    ];
+    wants = [ "ollama-model-loader.service" ];
+    requires = [ "ollama.service" ];
+    # Inherit OLLAMA_MODELS etc. from the daemon, but talk to it on loopback:
+    # the desktop sets host 0.0.0.0, which is not a valid connect address.
+    environment = config.systemd.services.ollama.environment // {
+      OLLAMA_HOST = "127.0.0.1:11434";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      User = "ollama";
+      Group = "ollama";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for _ in $(seq 120); do
+        ${pkgs.curl}/bin/curl -sf http://127.0.0.1:11434/api/version >/dev/null && break
+        sleep 1
+      done
+      exec ${config.services.ollama.package}/bin/ollama create qwen3.6-abliterated-coding \
+        -f ${./ollama/qwen3.6-abliterated-coding.Modelfile}
+    '';
   };
 }

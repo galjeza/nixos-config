@@ -1,0 +1,20 @@
+# qwen3.6-abliterated-coding — built declaratively by ollama-create-coding.service
+# (modules/system/ollama.nix) from the pulled base below. This is the model we
+# actually use in opencode: the same abliterated Qwen3.6 MoE weights as the
+# base, but with coding-tuned sampling (temperature 0.6 instead of the base's
+# 1.0, flat penalties), which is steadier for writing code. It shares the base's
+# 24 GB weight blob on disk, so it costs nothing extra to keep alongside it.
+#
+# FROM references the base by NAME (not a blob path), so `ollama create` can
+# rebuild this on a fresh machine once loadModels has pulled the base. Keep this
+# in step with the base tag in loadModels.
+FROM huihui_ai/qwen3.6-abliterated:35b-a3b
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER repeat_penalty 1
+PARAMETER temperature 0.6
+PARAMETER top_k 20
+PARAMETER top_p 0.95
