@@ -43,6 +43,11 @@
       OLLAMA_CONTEXT_LENGTH = "131072";
       OLLAMA_KV_CACHE_TYPE = "q8_0"; # needs flash attention
       OLLAMA_FLASH_ATTENTION = "1";
+      # The default 5 min unloads the model between opencode turns, and the
+      # next request then re-prefills the whole conversation from scratch
+      # (60-90k tokens = 2-3 min on the desktop). An hour keeps the KV cache
+      # warm across a working session but still frees the VRAM for games.
+      OLLAMA_KEEP_ALIVE = "1h";
     };
   };
 

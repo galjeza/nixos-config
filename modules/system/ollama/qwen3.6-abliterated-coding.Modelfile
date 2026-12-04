@@ -18,3 +18,9 @@ PARAMETER repeat_penalty 1
 PARAMETER temperature 0.6
 PARAMETER top_k 20
 PARAMETER top_p 0.95
+# Prefill batch: Ollama passes this as both -b and -ub (default 512). With the
+# MoE experts partly in system RAM, llama.cpp streams them to the GPU once per
+# micro-batch, so bigger batches amortise that copy and prefill (opencode's
+# long prompts) gets much faster. Costs ~1 GB more VRAM for the compute buffer,
+# which --fit takes back by spilling a few more experts to RAM.
+PARAMETER num_batch 2048
