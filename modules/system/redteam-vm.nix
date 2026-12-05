@@ -4,7 +4,9 @@
 #   - Your real host and identity NEVER touch the target. The VM has its own
 #     neutral identity and its ONLY route to the internet is a Mullvad tunnel.
 #   - Egress is managed by the Mullvad daemon (option "C"): it owns the tunnel,
-#     does automatic dead-relay failover, and runs multihop + DAITA. Its
+#     does automatic dead-relay failover, and runs multihop + DAITA pinned to
+#     EUROPE (see mullvad-setup below — an unpinned relay once wandered to
+#     Australia, ~560ms; EU-pinned is ~80ms with the same privacy on). Its
 #     "lockdown mode" is the host killswitch — and crucially it is FAIL-CLOSED
 #     even across a daemon crash/restart: the blocking firewall rules it installs
 #     live in the kernel, so a dead daemon means no egress, not a leak.
@@ -96,7 +98,6 @@ let
     "ro"
     "rs"
     "sk"
-    "si"
     "es"
     "se"
     "ch"
@@ -132,6 +133,7 @@ let
       pkgs.curl
       pkgs.jq
       pkgs.systemd
+      pkgs.iproute2
     ];
     # NB: writeShellApplication runs with `set -euo pipefail`, so avoid piping a
     # long-running producer into an early-exiting consumer (head/grep -q) — the
@@ -139,19 +141,69 @@ let
     # would wrongly block the strix() gate. Use captured output + case/jq instead.
     text = ''
       fail() { echo "opcheck: NOT SAFE — $1" >&2; exit 1; }
+
+      # --- The structural gate (this is what actually proves safety) ---
+      # If lockdown is armed AND the only route to the internet is the Mullvad
+      # tunnel AND egress actually works, then any packet that reaches the
+      # internet HAS gone through Mullvad — lockdown drops everything else. These
+      # four checks alone prove it, with zero dependency on any single external
+      # probe. am.i.mullvad.net used to BE the gate, and a relay that couldn't
+      # reach that one host false-blocked the whole VM; now it's only a bonus
+      # confirmation (below) and can never block on its own flakiness.
       systemctl is-active --quiet mullvad-daemon || fail "mullvad-daemon not running"
+
       status_out=$(mullvad status 2>/dev/null || true)
       state=''${status_out%%$'\n'*}
       case "$state" in
         Connected*) : ;;
         *) fail "tunnel not Connected ($state)" ;;
       esac
-      j=$(curl -s --max-time 15 https://am.i.mullvad.net/json) \
-        || fail "no egress (expected if the tunnel is down — fail-closed)"
-      [ -n "$j" ] || fail "no egress (empty response — fail-closed)"
-      printf '%s' "$j" | jq -e '.mullvad_exit_ip == true' >/dev/null 2>&1 \
-        || fail "egress is NOT a Mullvad exit — do not operate ($(printf '%s' "$j" | jq -r '.ip // "?"'))"
-      echo "opcheck OK -> $(printf '%s' "$j" | jq -r '.mullvad_exit_ip_hostname') ($(printf '%s' "$j" | jq -r '.country'))"
+
+      # Killswitch armed? "Block traffic when the VPN is disconnected: on"
+      lockdown_out=$(mullvad lockdown-mode get 2>/dev/null || true)
+      case "$lockdown_out" in
+        *": on") : ;;
+        *) fail "lockdown-mode is OFF — killswitch not armed ($lockdown_out)" ;;
+      esac
+
+      # Default route to the internet must go out the Mullvad wg tunnel.
+      route_out=$(ip route get 1.1.1.1 2>/dev/null || true)
+      case "$route_out" in
+        *" dev wg"*) : ;;
+        *) fail "route to the internet is NOT via the Mullvad tunnel ($route_out)" ;;
+      esac
+      iface=''${route_out#*dev }
+      iface=''${iface%% *}
+
+      # Egress must actually work. If the tunnel were down, lockdown blocks this
+      # and curl returns nothing — that's the fail-closed path. Any HTTP status
+      # proves live egress, which (given the checks above) exits via Mullvad.
+      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://1.1.1.1 2>/dev/null || true)
+      case "$code" in
+        [0-9][0-9][0-9]) : ;;
+        *) fail "no working egress (curl got '$code' — tunnel down? fail-closed)" ;;
+      esac
+
+      # --- Bonus confirmation (never blocks on its own unreachability) ---
+      # am.i.mullvad.net names the exit and confirms it's a Mullvad server. If it
+      # ANSWERS and says we are NOT a Mullvad exit, that's a real leak -> HARD
+      # FAIL. If it just can't be reached from this relay, we do NOT fail — the
+      # structural gate above already guarantees Mullvad. (printf|jq is a tiny,
+      # fully-buffered producer, so no SIGPIPE under pipefail; never pipe a
+      # long-running producer into an early-exiting consumer like head/grep -q.)
+      j=$(curl -s --max-time 10 https://am.i.mullvad.net/json 2>/dev/null || true)
+      if [ -n "$j" ] && printf '%s' "$j" | jq -e . >/dev/null 2>&1; then
+        if printf '%s' "$j" | jq -e '.mullvad_exit_ip == true' >/dev/null 2>&1; then
+          host=$(printf '%s' "$j" | jq -r '.mullvad_exit_ip_hostname // "?"')
+          country=$(printf '%s' "$j" | jq -r '.country // "?"')
+          echo "opcheck OK -> $host ($country) [confirmed by am.i.mullvad.net]"
+        else
+          leaked=$(printf '%s' "$j" | jq -r '.ip // "?"')
+          fail "LEAK — am.i.mullvad.net says this is NOT a Mullvad exit ($leaked)"
+        fi
+      else
+        echo "opcheck OK -> egress via $iface, lockdown armed [am.i.mullvad.net unreachable from this relay; structural gate passed]"
+      fi
     '';
   };
 in
@@ -330,13 +382,29 @@ in
         fi
       fi
 
-      # Tunnel shape: multihop + DAITA. daita-direct-only off lets DAITA pick a
-      # DAITA-capable entry and multihop out to any exit (widest relay choice).
+      # Tunnel shape: multihop + DAITA, pinned to EUROPE so the path never
+      # wanders off-continent. An unpinned `location any` once routed
+      # Slovenia -> Singapore -> Australia (~560ms connect RTT, ~13 Mbit/s);
+      # pinning both legs to the EU cut that to ~80ms / ~34 Mbit/s with multihop
+      # AND DAITA still on (measured 2026-12-05). Pick two DISTINCT random
+      # European countries for exit + entry each boot, for exit-IP variety.
+      # NB: with daita-direct-only off, DAITA auto-selects a DAITA-capable entry
+      # and co-locates it near the exit, so it may OVERRIDE the entry pin to a
+      # nearby EU DAITA relay (e.g. we asked ch, got de next to a de exit) —
+      # still EU, still fast. The EXIT pin (`location`) is the real lever;
+      # `vpn-relay [cc]` changes it at runtime. `europeanCodes` is the shared
+      # list that also backs vpn-relay.
+      codes=(${lib.concatMapStringsSep " " (c: "\"${c}\"") europeanCodes})
+      exit_cc="''${codes[$((RANDOM % ''${#codes[@]}))]}"
+      entry_cc="$exit_cc"
+      while [ "$entry_cc" = "$exit_cc" ]; do
+        entry_cc="''${codes[$((RANDOM % ''${#codes[@]}))]}"
+      done
       mullvad tunnel set daita on || true
       mullvad tunnel set daita-direct-only off || true
       mullvad relay set multihop on || true
-      mullvad relay set entry location any || true
-      mullvad relay set location any || true
+      mullvad relay set entry location "$entry_cc" || true
+      mullvad relay set location "$exit_cc" || true
 
       mullvad connect || true
     '';
@@ -449,26 +517,75 @@ in
     "L+ /home/operator/.strix/cli-config.json - - - - /run/ops-secrets/strix-cli-config.json"
   ];
 
-  # The `strix` wrapper — a bash port of modules/home/strix.nix: a throwaway
-  # per-run config copy (keeps the shared key pristine), a fresh OpenCode session
-  # header per run, the Caido patch on PYTHONPATH, and a fail-closed `opcheck`
-  # gate so a scan never launches unless egress is confirmed on the tunnel.
+  # The `strix` wrapper — a bash port of modules/home/strix.nix: the same
+  # provider selector (STRIX_PROVIDER, default opencode/DeepSeek; STRIX_ACCOUNT
+  # a|b for the pooled OpenCode subs; STRIX_MODEL for z.ai), a throwaway per-run
+  # config copy (keeps the shared key pristine), the Caido
+  # patch on PYTHONPATH, and — unique to the VM — a fail-closed `opcheck` gate so
+  # a scan never launches unless egress is confirmed on the Mullvad tunnel.
   environment.interactiveShellInit = ''
     export PATH="$HOME/.local/bin:$PATH" # uv tool install lands here
-    # OpenCode key (and any other strix env) from the host secrets mount, so the
-    # strix() child inherits OPENCODE_API_KEY exactly like the laptop does from
-    # ~/.config/secrets/env. The file is `export OPENCODE_API_KEY=...`.
+    # Provider keys (ZAI_API_KEY / OPENCODE_API_KEY) + any other strix env come
+    # from the host secrets mount, so the strix() child inherits them exactly
+    # like the laptop does from ~/.config/secrets/env. The file holds lines like
+    # `export ZAI_API_KEY=...` / `export OPENCODE_API_KEY=...`.
     [ -r /run/ops-secrets/env ] && . /run/ops-secrets/env
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
-      local cfg
+      local cfg provider model pp rc
+      pp="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}"
+      provider="''${STRIX_PROVIDER:-opencode}"
       cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
       cp ~/.strix/cli-config.json "$cfg" 2>/dev/null || echo '{"env":{}}' >"$cfg"
-      PYTHONPATH="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}" \
-      STRIX_TELEMETRY=0 \
-      LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
-        command strix --config "$cfg" "$@"
-      local rc=$?
+      case "$provider" in
+        zai)
+          # GLM Coding Plan over its OpenAI-compatible *coding* endpoint (any
+          # other base URL errors "1113 Insufficient Balance" AND still deducts).
+          # z.ai is chat-completions only, so pin it. glm-5.3-flash default
+          # (cheapest on the cap); STRIX_MODEL=glm-5.4 for the flagship.
+          model="''${STRIX_MODEL:-glm-5.3-flash}"
+          if [ -z "''${ZAI_API_KEY:-}" ]; then
+            echo "strix: ZAI_API_KEY not set — add 'export ZAI_API_KEY=...' to the host's ~/.config/redteam/secrets/env (or run with STRIX_PROVIDER=opencode)." >&2
+            rm -f "$cfg"; return 1
+          fi
+          PYTHONPATH="$pp" \
+          STRIX_TELEMETRY=0 \
+          STRIX_LLM="openai/$model" \
+          STRIX_API_TYPE=chat_completions \
+          LLM_API_BASE="https://api.z.ai/api/coding/paas/v4" \
+          LLM_API_KEY="$ZAI_API_KEY" \
+            command strix --config "$cfg" "$@"
+          rc=$?
+          ;;
+        opencode)
+          # OpenCode Go (DeepSeek-V4.1-Flash). Two subscriptions pooled MANUALLY:
+          # STRIX_ACCOUNT=a (default) | b picks the key (OPENCODE_API_KEY_A / _B
+          # from the host secrets share). Run two scans at once, one per account,
+          # or flip when one hits its 5h/weekly limit.
+          local acct key
+          acct="''${STRIX_ACCOUNT:-a}"
+          case "$acct" in
+            a) key="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}" ;;
+            b) key="''${OPENCODE_API_KEY_B:-}" ;;
+            *) echo "strix: unknown STRIX_ACCOUNT '$acct' (use: a | b)." >&2; rm -f "$cfg"; return 1 ;;
+          esac
+          if [ -z "$key" ]; then
+            echo "strix: no OpenCode key for account '$acct' — set OPENCODE_API_KEY_A / _B in the host's ~/.config/redteam/secrets/env." >&2
+            rm -f "$cfg"; return 1
+          fi
+          PYTHONPATH="$pp" \
+          STRIX_TELEMETRY=0 \
+          STRIX_LLM="opencode_go/deepseek-v4.1-flash" \
+          OPENCODE_API_KEY="$key" \
+          LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
+            command strix --config "$cfg" "$@"
+          rc=$?
+          ;;
+        *)
+          echo "strix: unknown STRIX_PROVIDER '$provider' (use: zai | opencode)." >&2
+          rm -f "$cfg"; return 1
+          ;;
+      esac
       rm -f "$cfg"
       return $rc
     }

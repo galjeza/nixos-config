@@ -116,8 +116,8 @@ in
       #             pops a GUI browser that renders here but runs in the VM).
       #   vm-stop   power it off (graceful, with a hard-kill fallback).
       #   vm-reset  wipe the overlay for a pristine box next boot.
-      # Needs ~/.config/redteam/secrets set up first (wg0.conf) — see the header
-      # of redteam-vm.nix.
+      # Needs ~/.config/redteam/secrets set up first (mullvad-account + env) —
+      # see the header of redteam-vm.nix.
       vm = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
       vm-build = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} )";
       vm-ssh = sshVm;
