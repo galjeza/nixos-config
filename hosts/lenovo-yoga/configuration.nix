@@ -10,7 +10,6 @@
     ./hardware-configuration.nix
     ../../modules/system/common.nix
     ../../modules/system/ollama.nix
-    ../../modules/system/strix-vpn.nix
   ];
 
   networking.hostName = "lenovo-yoga";

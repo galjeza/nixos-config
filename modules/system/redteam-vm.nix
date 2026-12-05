@@ -2,22 +2,38 @@
 #
 # PURPOSE (adversary-emulation red team opsec, solo operator):
 #   - Your real host and identity NEVER touch the target. The VM has its own
-#     neutral identity and its ONLY route to the internet is a WireGuard tunnel.
-#   - Egress is FAIL-CLOSED: if the tunnel is down, nothing leaves (killswitch is
-#     a default-drop OUTPUT chain applied at boot, before any service starts).
-#   - NO IPv6 anywhere, so the v4-only killswitch can't be bypassed over v6
-#     (the classic VPN leak).
+#     neutral identity and its ONLY route to the internet is a Mullvad tunnel.
+#   - Egress is managed by the Mullvad daemon (option "C"): it owns the tunnel,
+#     does automatic dead-relay failover, and runs multihop + DAITA. Its
+#     "lockdown mode" is the host killswitch — and crucially it is FAIL-CLOSED
+#     even across a daemon crash/restart: the blocking firewall rules it installs
+#     live in the kernel, so a dead daemon means no egress, not a leak.
+#   - One thing the daemon's killswitch does NOT reliably cover is Docker's
+#     *forwarded* (container) traffic. The Strix sandbox runs in Docker, so we
+#     keep ONE small nftables backstop: drop any forwarded packet leaving the raw
+#     NIC (eth0). Container traffic can then only exit via the tunnel or not at
+#     all — a sandbox leak is structurally blocked regardless of what Mullvad
+#     does with the forward hook. (This is the one deliberate retention from the
+#     old hand-rolled killswitch; everything else is now the daemon's job.)
+#   - NO IPv6 anywhere, so a v4-only leak path can't be bypassed over v6
+#     (the classic VPN leak). Mullvad blocks v6 too — belt and suspenders.
 #   - Loot/engagement data lives on a host-side *encrypted* directory shared into
 #     the guest at /loot — never on the VM's disposable disk, and destroyable by
 #     wiping that one host directory per the engagement's data-handling clause.
-#   - The tunnel config is NOT in this repo. It's read at runtime from a host
-#     directory shared read-only into the guest, so you swap relays/identities
-#     per operation and the repo carries no attribution.
+#   - Secrets (the Mullvad account number, the Strix/OpenCode key) are NOT in
+#     this repo. They're read at runtime from a host directory shared read-only
+#     into the guest, so you swap identities per operation and the repo carries
+#     no attribution.
+#
+# Before you operate, `opcheck` (a fail-closed preflight) must pass: it refuses
+# unless the daemon is up, the tunnel is Connected, and real egress shows a
+# Mullvad exit IP. The `strix` wrapper runs it automatically and won't launch if
+# it fails. ONE-TIME verification after a rebuild: `systemctl stop mullvad-daemon`
+# then `curl https://am.i.mullvad.net` — it must get NOTHING (lockdown holds the
+# killswitch closed with the daemon dead). Prove that before you rely on it.
 #
 # This is the *operating environment*, not a toolkit. It is deliberately
-# tool-agnostic: bring your own (quiet) tradecraft. Loud automated scanning
-# (rotating IPs, bulk nmap) defeats the purpose of adversary emulation — the
-# anomaly IS the tell — so nothing like that is wired in here.
+# tool-agnostic: bring your own (quiet) tradecraft.
 #
 # BUILD / RUN (see the module's companion notes):
 #   nixos-rebuild build-vm --flake ~/nixos-config#redteam-vm
@@ -28,12 +44,17 @@
 #
 # HOST-SIDE PREREQUISITES (create once; keep on an encrypted volume):
 #   mkdir -p ~/.config/redteam/secrets ~/ops/current
-#   # drop a wg-quick config named wg0.conf into the secrets dir:
-#   #   ~/.config/redteam/secrets/wg0.conf   (Interface + Peer, DNS = 10.64.0.1)
+#   # drop your Mullvad ACCOUNT NUMBER (one line, digits only) into the secrets dir:
+#   #   ~/.config/redteam/secrets/mullvad-account
 #   # Strix -> OpenCode, mirrored from the laptop so the agent works out of the box:
 #   #   ~/.config/redteam/secrets/strix-cli-config.json  (copy of ~/.strix/cli-config.json)
 #   #   ~/.config/redteam/secrets/env   (one line: export OPENCODE_API_KEY=...)
 #   # ~/ops/current is your per-engagement loot dir (rotate/encrypt/shred it).
+# NOTE on device slots: Mullvad registers a new device on each `account login`.
+# The setup service only logs in when not already logged in, so reboots within an
+# engagement are free; a `vm-reset` wipes daemon state and logs in afresh,
+# consuming a slot (max 5). Revoke stale VM devices with `mullvad account
+# list-devices` / `revoke-device` (or on the Mullvad account page) now and then.
 #
 # This config is a VM ONLY — it imports the qemu-vm profile directly so it
 # evaluates and builds without a hardware-configuration.nix. It is intentionally
@@ -47,13 +68,11 @@
   ...
 }:
 let
-  # Opt-in exit rotation. Rotation beats per-IP rate limits (case 1); it is NOT
-  # for stealth ops, where a stable exit is correct.
-  rotateInterval = "10min"; # cadence while the auto-rotate timer is running
-
-  # Rotation pool: European Mullvad countries (keeps latency sane vs worldwide).
-  # `vpnrotate <cc>` overrides to a single country per run. Codes with no active
-  # relay are simply skipped, so an over-broad list is harmless — trim/extend it.
+  # Manual exit-rotation pool: European Mullvad countries (keeps latency sane).
+  # `vpn-relay` with no arg picks one at random; with a 2-letter code it pins
+  # that country. Dead-relay FAILOVER is automatic (the daemon handles it), so
+  # this is only for deliberately changing exit IP (e.g. per-IP rate limits),
+  # NOT for staying online. Codes with no relay are simply rejected by Mullvad.
   europeanCodes = [
     "al"
     "at"
@@ -84,37 +103,55 @@ let
     "gb"
     "ua"
   ];
-  euJson = builtins.toJSON europeanCodes;
 
-  # Repoint wg0 at a fresh Mullvad relay (mirrors the host's strix-vpn-rotate).
-  vpnRotate = pkgs.writeShellApplication {
-    name = "vpn-rotate";
+  # `vpn-relay [cc]` — change the Mullvad EXIT country and reconnect.
+  vpnRelay = pkgs.writeShellApplication {
+    name = "vpn-relay";
     runtimeInputs = [
+      config.services.mullvad-vpn.package
       pkgs.coreutils
-      pkgs.curl
-      pkgs.jq
-      pkgs.wireguard-tools
     ];
     text = ''
-      # vpn-rotate [country-code] — swap wg0's peer for a new Mullvad exit IP.
-      # No arg: a random relay from the European pool. Arg: that one country.
-      # Fetches the relay list over the CURRENT tunnel BEFORE swapping, so no
-      # chicken-and-egg. The killswitch stays up across the swap: no leak.
-      country="''${1:-}"
-      relays=$(curl -fsS --max-time 20 https://api.mullvad.net/app/v1/relays)
-      sel=$(printf '%s' "$relays" | jq -r --arg cc "$country" --argjson eu '${euJson}' '
-        .wireguard.relays | map(select(.active != false))
-        | (if $cc != "" then map(select(.hostname[0:2] == ($cc | ascii_downcase)))
-           else map(select(.hostname[0:2] | IN($eu[]))) end)
-        | .[] | "\(.public_key)\t\(.ipv4_addr_in)\t\(.hostname)"' | shuf -n1)
-      [ -n "$sel" ] || { echo "vpn-rotate: no relay found (country='$country')" >&2; exit 1; }
-      pubkey=$(printf '%s' "$sel" | cut -f1)
-      epip=$(printf '%s' "$sel" | cut -f2)
-      host=$(printf '%s' "$sel" | cut -f3)
-      for p in $(wg show wg0 peers 2>/dev/null || true); do wg set wg0 peer "$p" remove; done
-      wg set wg0 peer "$pubkey" allowed-ips 0.0.0.0/0 \
-        endpoint "$epip:51820" persistent-keepalive 25
-      echo "wg0 -> $host ($epip)"
+      # vpn-relay [country-code] — no arg: a random European exit; arg: that
+      # country. Reconnects after. Multihop entry/DAITA are left as configured.
+      codes=(${lib.concatMapStringsSep " " (c: "\"${c}\"") europeanCodes})
+      cc="''${1:-}"
+      [ -n "$cc" ] || cc="''${codes[$((RANDOM % ''${#codes[@]}))]}"
+      mullvad relay set location "$cc"
+      mullvad reconnect
+      echo "exit -> $cc"
+    '';
+  };
+
+  # `opcheck` — fail-closed preflight. Refuses to say OK unless the VM is
+  # provably locked to the tunnel RIGHT NOW. The strix() wrapper gates on it.
+  preflight = pkgs.writeShellApplication {
+    name = "opcheck";
+    runtimeInputs = [
+      config.services.mullvad-vpn.package
+      pkgs.curl
+      pkgs.jq
+      pkgs.systemd
+    ];
+    # NB: writeShellApplication runs with `set -euo pipefail`, so avoid piping a
+    # long-running producer into an early-exiting consumer (head/grep -q) — the
+    # producer gets SIGPIPE and pipefail makes opcheck exit 141 spuriously, which
+    # would wrongly block the strix() gate. Use captured output + case/jq instead.
+    text = ''
+      fail() { echo "opcheck: NOT SAFE — $1" >&2; exit 1; }
+      systemctl is-active --quiet mullvad-daemon || fail "mullvad-daemon not running"
+      status_out=$(mullvad status 2>/dev/null || true)
+      state=''${status_out%%$'\n'*}
+      case "$state" in
+        Connected*) : ;;
+        *) fail "tunnel not Connected ($state)" ;;
+      esac
+      j=$(curl -s --max-time 15 https://am.i.mullvad.net/json) \
+        || fail "no egress (expected if the tunnel is down — fail-closed)"
+      [ -n "$j" ] || fail "no egress (empty response — fail-closed)"
+      printf '%s' "$j" | jq -e '.mullvad_exit_ip == true' >/dev/null 2>&1 \
+        || fail "egress is NOT a Mullvad exit — do not operate ($(printf '%s' "$j" | jq -r '.ip // "?"'))"
+      echo "opcheck OK -> $(printf '%s' "$j" | jq -r '.mullvad_exit_ip_hostname') ($(printf '%s' "$j" | jq -r '.country'))"
     '';
   };
 in
@@ -168,8 +205,9 @@ in
   boot.tmp.useTmpfs = true;
 
   # ── Shared host dirs (secrets in, loot out) ─────────────────────────────────
-  # 9p shares: the WG config/keys stay on the HOST (never in the Nix store or the
-  # image); loot lands in a host dir you keep encrypted and shred after the op.
+  # 9p shares: the Mullvad account number + Strix key stay on the HOST (never in
+  # the Nix store or the image); loot lands in a host dir you keep encrypted and
+  # shred after the op.
   virtualisation.sharedDirectories = {
     secrets = {
       source = "/home/galjeza/.config/redteam/secrets";
@@ -196,130 +234,121 @@ in
     "net.ipv6.conf.default.disable_ipv6" = 1;
   };
 
-  # ── DNS forced to the tunnel resolver ───────────────────────────────────────
-  # Point at Mullvad's in-tunnel resolver and DON'T let DHCP install the QEMU
-  # user-net resolver (10.0.2.3), which is reachable on the raw NIC and would
-  # leak lookups to the host. The killswitch also drops :53 on eth0 as a backstop.
+  # ── DNS ─────────────────────────────────────────────────────────────────────
+  # Pin to Mullvad's in-tunnel resolver and DON'T let DHCP install the QEMU
+  # user-net resolver (10.0.2.3), which is reachable on the raw NIC. 10.64.0.1 is
+  # only routable *inside* the tunnel, so when the tunnel is down DNS simply fails
+  # (no leak); when it's up the daemon routes it through. The Mullvad daemon also
+  # manages DNS when connected and converges on the same resolver, so this static
+  # pin and the daemon agree rather than fight.
   networking.nameservers = [ "10.64.0.1" ];
   services.resolved.enable = false;
   networking.dhcpcd.extraConfig = "nohook resolv.conf";
 
-  # ── Fail-closed egress killswitch ───────────────────────────────────────────
-  # Declarative nftables table, applied at boot BEFORE services. Default policy
-  # is drop: the ONLY ways out are loopback, the wg0 tunnel, and UDP on eth0
-  # (the WireGuard handshake + DHCP — everything else routes via wg0). If wg0 is
-  # down there is simply no path out. DNS on the raw NIC is dropped explicitly.
-  networking.firewall.enable = true; # inbound default-drop (NixOS default)
+  # ── Mullvad daemon = the tunnel + the killswitch ────────────────────────────
+  # The default package is headless (mullvad CLI + mullvad-daemon, no Electron
+  # GUI), which is exactly what a box reached only over SSH wants. The daemon's
+  # own firewall ("lockdown mode", set by mullvad-setup below) is the host
+  # killswitch: fail-closed, and it persists across a daemon crash/restart.
+  services.mullvad-vpn.enable = true;
+
+  # Inbound stays default-drop (NixOS default). We keep nftables ON only for the
+  # one Docker-forward backstop below.
+  networking.firewall.enable = true;
   networking.nftables.enable = true;
-  networking.nftables.tables.killswitch = {
+
+  # ── Docker (Strix sandbox) egress backstop ──────────────────────────────────
+  # Mullvad's lockdown reliably covers host OUTPUT, but its handling of forwarded
+  # (container) traffic is less certain — and the Strix sandbox runs in Docker.
+  # So block the ONE leak path explicitly: any forwarded packet leaving the raw
+  # NIC (eth0). Container traffic routed via the tunnel leaves on wg*-mullvad, not
+  # eth0, so it's untouched; inter-container traffic and return traffic are
+  # untouched; only a container trying to reach the internet around the tunnel
+  # (which would exit eth0) is dropped. Keyed on eth0 (the stable physical NIC),
+  # so it's independent of the daemon's tunnel interface name and can't break
+  # normal operation. This is the only piece of the old hand-rolled killswitch
+  # that remains — everything host-side is now the daemon's lockdown.
+  networking.nftables.tables.sandbox-killswitch = {
     family = "inet";
     content = ''
-      chain output {
-        type filter hook output priority 0; policy drop;
-
-        oifname "lo" accept
-        ct state established,related accept
-
-        # Anything that made it onto the tunnel is fine.
-        oifname "wg0" accept
-
-        # Raw NIC: never let DNS out here (would hit the host resolver).
-        oifname "eth0" udp dport 53 drop
-        oifname "eth0" tcp dport 53 drop
-
-        # Raw NIC: permit UDP only. In practice that's just the WireGuard
-        # handshake and DHCP — application traffic has its default route via
-        # wg0, so it never egresses eth0. TCP/other on eth0 is dropped.
-        oifname "eth0" meta l4proto udp accept
-
-        # Host -> Docker containers. 172.16/12 is Docker's bridge address range,
-        # NOT a Strix thing; on this box the only containers are Strix's sandbox,
-        # e.g. the agent reaching its Caido proxy container.
-        ip daddr 172.16.0.0/12 accept
-
-        counter drop
-      }
-
-      # Forwarded traffic = Docker container egress (generic; on this box that's
-      # Strix's sandbox). Separate chain because container->internet traffic hits
-      # the forward hook, not output — so the output killswitch above doesn't
-      # cover it. Same fail-closed rule: it leaves via the tunnel or not at all,
-      # so a down wg0 can't leak a scan.
       chain forward {
-        type filter hook forward priority 0; policy drop;
-        ct state established,related accept
-        oifname "wg0" accept
-        counter drop
+        type filter hook forward priority 0; policy accept;
+        oifname "eth0" counter drop
       }
     '';
   };
 
-  # ── WireGuard bring-up (from the shared, out-of-repo config) ─────────────────
-  # wg-quick reads /run/ops-secrets/wg0.conf (interface name wg0). It owns the
-  # default route via wg0 and the endpoint carve-out via the DHCP gateway. The
-  # killswitch above stands whether or not this succeeds, so a failed/missing
-  # tunnel means no egress, never a leak.
-  systemd.services.redteam-vpn = {
-    description = "Red-team VM WireGuard egress (fail-closed)";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
+  # Log in + lock down from the secrets share, every boot (so a vm-reset, which
+  # wipes daemon state, comes back fully configured). Idempotent: re-running the
+  # `set` commands when already set is a no-op, and login is guarded so reboots
+  # within an engagement don't register a new device.
+  systemd.services.mullvad-setup = {
+    description = "Configure + lock down Mullvad from the secrets share";
+    after = [ "mullvad-daemon.service" ];
+    requires = [ "mullvad-daemon.service" ];
     wantedBy = [ "multi-user.target" ];
-    path = [
-      pkgs.wireguard-tools
-      pkgs.iproute2
-    ];
+    # The account number lives on the virtiofs `secrets` share; without this the
+    # service can race ahead of the mount and skip the login (lockdown still goes
+    # on, so no leak — but the tunnel never comes up until you log in by hand).
+    unitConfig.RequiresMountsFor = [ "/run/ops-secrets" ];
+    path = [ config.services.mullvad-vpn.package ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = "${pkgs.wireguard-tools}/bin/wg-quick up /run/ops-secrets/wg0.conf";
-      # Force PersistentKeepalive on every wg0 peer after bring-up. Without it,
-      # QEMU user-mode NAT drops the tunnel's UDP mapping during any lull, so the
-      # tunnel silently dies — and because DNS is pinned to the in-tunnel resolver
-      # (10.64.0.1), the first symptom is "Temporary failure in name resolution"
-      # and Strix loses the LLM. Mullvad's wg-quick configs often omit keepalive,
-      # so set it here rather than depend on the out-of-repo wg0.conf. (vpn-rotate
-      # already sets it on any relay it switches to, so this only covers the seed
-      # peer from the conf.)
-      ExecStartPost = "${pkgs.writeShellScript "wg0-keepalive" ''
-        for p in $(${pkgs.wireguard-tools}/bin/wg show wg0 peers); do
-          ${pkgs.wireguard-tools}/bin/wg set wg0 peer "$p" persistent-keepalive 25
-        done
-      ''}";
-      ExecStop = "${pkgs.wireguard-tools}/bin/wg-quick down /run/ops-secrets/wg0.conf";
     };
+    script = ''
+      set -u
+      # Wait for the daemon's management socket.
+      for _ in $(seq 1 30); do mullvad status >/dev/null 2>&1 && break; sleep 1; done
+
+      # Lockdown FIRST — the killswitch is on before anything else. Mullvad always
+      # permits its own API through lockdown, so the login below still works.
+      mullvad lockdown-mode set on
+      mullvad auto-connect set on
+      # Allow local/private ranges outside the tunnel so the Strix host process
+      # can reach its sandbox/Caido containers (172.x) and DHCP works (10.0.2.x).
+      # This permits ONLY private LAN destinations, never public internet, so it
+      # is not a real-IP leak path.
+      mullvad lan set allow
+
+      # Log in only if not already (each login burns a device slot — see header).
+      # NB: `mullvad account get` EXITS 0 even when logged OUT (it just prints
+      # "Not logged in"), so test the text, not the exit code — else the login is
+      # always skipped and the tunnel never comes up.
+      if mullvad account get 2>&1 | grep -qi "not logged in"; then
+        # RequiresMountsFor orders us after the secrets mount; wait defensively
+        # in case it's still settling.
+        for _ in $(seq 1 20); do [ -r /run/ops-secrets/mullvad-account ] && break; sleep 1; done
+        if [ -r /run/ops-secrets/mullvad-account ]; then
+          if mullvad account login "$(tr -dc '0-9' < /run/ops-secrets/mullvad-account)"; then
+            mullvad connect || true
+          else
+            echo "mullvad-setup: login FAILED — wrong number, or the account is at its 5-device limit (revoke a stale device). Lockdown stays ON, so egress is still blocked." >&2
+          fi
+        else
+          echo "mullvad-setup: /run/ops-secrets/mullvad-account missing — not logged in (lockdown stays ON)" >&2
+        fi
+      fi
+
+      # Tunnel shape: multihop + DAITA. daita-direct-only off lets DAITA pick a
+      # DAITA-capable entry and multihop out to any exit (widest relay choice).
+      mullvad tunnel set daita on || true
+      mullvad tunnel set daita-direct-only off || true
+      mullvad relay set multihop on || true
+      mullvad relay set entry location any || true
+      mullvad relay set location any || true
+
+      mullvad connect || true
+    '';
   };
 
-  # ── Exit rotation (opt-in; for rate-limit / case-1 work, NOT stealth) ────────
-  # Manual: `vpnrotate [cc]`. Auto: `rotateon` / `rotateoff` toggle the timer.
-  # Rotating the whole-VM exit resets per-IP rate limits but BREAKS any stateful
-  # session/C2 on each swap — so use it for stateless scanning, not emulation.
-  systemd.services.vpn-rotate = {
-    description = "Rotate the Mullvad exit relay (wg0)";
-    after = [ "redteam-vpn.service" ];
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${vpnRotate}/bin/vpn-rotate";
-    };
-  };
-  systemd.timers.vpn-rotate = {
-    description = "Auto-rotate the Mullvad exit every ${rotateInterval}";
-    # Deliberately NOT wantedBy any target — opt-in, started at runtime so the
-    # default (stealth) stays on a stable exit.
-    timerConfig = {
-      OnActiveSec = rotateInterval;
-      OnUnitActiveSec = rotateInterval;
-    };
-  };
-
-  # A one-shot confirmation you can run before operating: proves the box egresses
-  # via the tunnel (and nothing else can). Mirrors the strixvpn preflight.
+  # Confirmation + manual exit control.
   environment.systemPackages = with pkgs; [
-    vpnRotate # `vpn-rotate [cc]` — swap to a fresh Mullvad exit (alias: `vpnrotate`)
+    preflight # `opcheck` — fail-closed preflight before you operate
+    vpnRelay # `vpn-relay [cc]` — change the Mullvad exit (alias: `vpnrelay`)
     # --- housekeeping / confirmation ---
     curl
     jq
-    wireguard-tools
-    iproute2
     tcpdump
     # --- operating basics (lean on purpose; extend per engagement) ---
     tmux
@@ -333,28 +362,17 @@ in
     xauth # X11 forwarding cookie handling for `ssh -Y` (the browser)
   ];
 
-  # `opcheck` — confirm the tunnel exit before you touch anything.
-  # Capture curl's body AND exit status explicitly: piping straight into jq hid
-  # the failure case, because jq on empty input (curl got nothing = tunnel down)
-  # exits 0, so the `|| echo "no egress"` fallback never fired and opcheck
-  # printed NOTHING — looking like a no-op instead of telling you wg0 is down.
-  environment.shellAliases.opcheck = ''
-    __r=$(curl -s --max-time 15 https://am.i.mullvad.net/json) && [ -n "$__r" ] \
-      && printf '%s' "$__r" | jq -r \
-        'if .mullvad_exit_ip then "EXIT OK -> \(.mullvad_exit_ip_hostname) (\(.country))" else "NOT ON MULLVAD — do not operate" end' \
-      || echo "no egress (tunnel down = fail-closed, this is expected when wg0 is down)"
-  '';
-  environment.shellAliases.vpnrotate = "sudo vpn-rotate";
-  environment.shellAliases.rotateon = "sudo systemctl start vpn-rotate.service vpn-rotate.timer && echo 'auto-rotate ON (now + every ${rotateInterval})'";
-  environment.shellAliases.rotateoff = "sudo systemctl stop vpn-rotate.timer && echo 'auto-rotate OFF'";
+  environment.shellAliases.vpnrelay = "vpn-relay";
 
   # ── Strix (AI pentest agent) ─────────────────────────────────────────────────
   # Not in nixpkgs. It is installed AUTOMATICALLY on first boot by the
   # strix-install service below (no manual `uv tool install`). Docker is its
   # sandbox runtime. Because the whole VM is the tunnel boundary we DON'T need the
-  # host's strix-vpn network split — Strix uses the default Docker network and its
-  # containers are fail-closed by the forward killswitch above. The OpenCode key
-  # (OPENCODE_API_KEY) comes from the shared secrets mount, sourced above.
+  # old host-side strix-vpn network split — Strix uses the default Docker network,
+  # its container egress is backstopped by the forward chain above, and its LLM/
+  # OpenCode calls (host-side in the VM) also go through the Mullvad tunnel like
+  # everything else. The OpenCode key (OPENCODE_API_KEY) comes from the shared
+  # secrets mount, sourced below.
   virtualisation.docker.enable = true;
 
   # nix-ld: `uv tool install strix-agent` downloads a prebuilt, generic-linux
@@ -386,18 +404,18 @@ in
 
   # Install strix-agent on first boot (and again automatically after `vm-reset`,
   # since /home is wiped with the overlay). It lands in ~/.local/bin and persists
-  # across reboots within an engagement. Runs AFTER the tunnel so the PyPI pull
-  # egresses via Mullvad; if the tunnel is down it fails and retries next boot.
-  # On a fresh box give it a minute before the first `strix` (watch with
-  # `systemctl status strix-install`).
+  # across reboots within an engagement. Runs AFTER the tunnel is configured so
+  # the PyPI pull egresses via Mullvad; if the tunnel is down it fails and retries
+  # next boot. On a fresh box give it a minute before the first `strix` (watch
+  # with `systemctl status strix-install`).
   systemd.services.strix-install = {
     description = "Install strix-agent (uv tool) on first boot";
     after = [
-      "redteam-vpn.service"
+      "mullvad-setup.service"
       "network-online.target"
     ];
     wants = [
-      "redteam-vpn.service"
+      "mullvad-setup.service"
       "network-online.target"
     ];
     wantedBy = [ "multi-user.target" ];
@@ -431,9 +449,10 @@ in
     "L+ /home/operator/.strix/cli-config.json - - - - /run/ops-secrets/strix-cli-config.json"
   ];
 
-  # The `strix` wrapper — a bash port of modules/home/strix.nix minus the VPN
-  # split: a throwaway per-run config copy (keeps the shared key pristine), a
-  # fresh OpenCode session header per run, and the Caido patch on PYTHONPATH.
+  # The `strix` wrapper — a bash port of modules/home/strix.nix: a throwaway
+  # per-run config copy (keeps the shared key pristine), a fresh OpenCode session
+  # header per run, the Caido patch on PYTHONPATH, and a fail-closed `opcheck`
+  # gate so a scan never launches unless egress is confirmed on the tunnel.
   environment.interactiveShellInit = ''
     export PATH="$HOME/.local/bin:$PATH" # uv tool install lands here
     # OpenCode key (and any other strix env) from the host secrets mount, so the
@@ -441,10 +460,12 @@ in
     # ~/.config/secrets/env. The file is `export OPENCODE_API_KEY=...`.
     [ -r /run/ops-secrets/env ] && . /run/ops-secrets/env
     strix() {
+      opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
       local cfg
       cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
       cp ~/.strix/cli-config.json "$cfg" 2>/dev/null || echo '{"env":{}}' >"$cfg"
       PYTHONPATH="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}" \
+      STRIX_TELEMETRY=0 \
       LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
         command strix --config "$cfg" "$@"
       local rc=$?
@@ -457,9 +478,10 @@ in
   # graphics=false below means QEMU opens NO GUI window and the serial console
   # no longer floods your shell; you reach the box over SSH instead. QEMU user-
   # net forwards host 127.0.0.1:2222 -> guest :22. The killswitch needs no change:
-  # an inbound SSH connection's replies are `ct state established`, which the
-  # output chain already accepts. Password auth is on (operator/operator); that's
-  # fine for a localhost-only forwarded port on a disposable box — not exposed.
+  # an inbound SSH connection's replies are `ct state established`, which Mullvad's
+  # lockdown and the forward backstop both already allow. Password auth is on
+  # (operator/operator); that's fine for a localhost-only forwarded port on a
+  # disposable box — not exposed.
   services.openssh = {
     enable = true;
     settings = {
