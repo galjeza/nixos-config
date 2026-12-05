@@ -426,6 +426,9 @@ in
     ripgrep
     python3
     uv # Strix installs with `uv tool install strix-agent`
+    opencode # AI coding agent; z.ai GLM via the built-in `zai-coding-plan`
+    # provider, which reads ZHIPU_API_KEY from the secrets share (sourced below).
+    # No opencode.jsonc needed — the provider + env var is the whole wiring.
     openssh
     xauth # X11 forwarding cookie handling for `ssh -Y` (the browser)
   ];
