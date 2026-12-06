@@ -35,12 +35,15 @@
     environmentVariables = {
       # Ollama's default context is too small for opencode, whose system prompt
       # and tool definitions alone use ~10k tokens. Only 10 of the model's 42
-      # layers keep a KV cache (the rest are linear-attention), so 128k at q8_0
-      # is ~1.3 GB of VRAM (32k at f16 was 0.64 GB). The model goes to 256k,
-      # but prefill on the laptop runs at ~170-225 tok/s with the experts in
-      # RAM, so re-reading a full 256k context would take ~20-25 min. Must match
-      # `limit.context` in modules/llm-clients.nix.
-      OLLAMA_CONTEXT_LENGTH = "131072";
+      # layers keep a KV cache (the rest are linear-attention), so 64k at q8_0
+      # is ~0.68 GB of VRAM. The model goes to 256k, but two things cap us at
+      # 64k: (1) the laptop's 8 GB GPU OOMs on the attention compute buffer once
+      # a conversation passes ~90k tokens (vk ErrorOutOfDeviceMemory → opencode
+      # "stream ended without finish_reason"); (2) prefill runs at ~170-225
+      # tok/s with the experts in RAM, so a full 256k would take ~20-25 min.
+      # 64k is plenty for coding and keeps turns usable on both hosts. Must
+      # match `limit.context` in modules/llm-clients.nix.
+      OLLAMA_CONTEXT_LENGTH = "65536";
       OLLAMA_KV_CACHE_TYPE = "q8_0"; # needs flash attention
       OLLAMA_FLASH_ATTENTION = "1";
       # The default 5 min unloads the model between opencode turns, and the

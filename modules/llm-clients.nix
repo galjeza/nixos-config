@@ -22,7 +22,7 @@
 }:
 let
   model = "qwen3.6-abliterated-coding:latest";
-  context = 131072;
+  context = 65536; # must match OLLAMA_CONTEXT_LENGTH in system/ollama.nix (see why there)
   output = 16384;
 
   machines = {
