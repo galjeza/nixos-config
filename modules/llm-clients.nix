@@ -23,7 +23,13 @@
 let
   model = "qwen3.6-abliterated-coding:latest";
   context = 65536; # must match OLLAMA_CONTEXT_LENGTH in system/ollama.nix (see why there)
-  output = 16384;
+  # Max completion tokens per reply (opencode's limit.output + Qwen Code's
+  # samplingParams.max_tokens). Raised 16384 -> 32768 because single replies that
+  # write large content hit the cap ("Response truncated due to token limits" in
+  # Qwen Code, which does not auto-continue). Trade-off: output is part of the
+  # `context` budget above, so this leaves ~32k for prompt/history (opencode
+  # compacts sooner), and a runaway reply now takes ~2x as long before it is cut.
+  output = 32768;
 
   machines = {
     local = localURL;
