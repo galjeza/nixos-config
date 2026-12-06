@@ -33,8 +33,10 @@
   # So the default boot never loads the driver and takes the card off the PCI
   # bus. The desktop loses nothing: eDP-1 and HDMI-A-1 both hang off the Intel
   # card, and the NVIDIA card's only connector (eDP-2) is never connected.
-  # For games, pick "nvidia" in the boot menu. That entry brings PRIME offload
-  # back, and the freeze risk with it, so use it only for gaming sessions.
+  # The "nvidia" entry brings PRIME offload back, and the freeze risk with it.
+  # Since 2026-12-06 it is the *default* boot entry (see extraInstallCommands
+  # below the specialisation); pick the plain entry in the boot menu if the
+  # freezes return.
   #
   # `hardware.graphics` itself is switched on by `programs.sway` and
   # `programs.steam` in common.nix; only the Intel driver bits are
@@ -75,8 +77,8 @@
   # Here it uses the RTX 4070 (8 GB) in the "nvidia" entry, with ~75% of the
   # model in system RAM; in the default boot (card off the bus) it runs on the
   # CPU. The desktop's 16 GB Radeon serves the same models over Tailscale
-  # (the "Ollama (desktop)" provider in opencode). The nvidia entry also makes
-  # Ollama wait for the card at boot; see the specialisation below.
+  # (the "Ollama (desktop)" provider in opencode). The nvidia entry loads the
+  # driver early so Ollama can see the card; see the specialisation below.
 
   # Steam launch options already say `nvidia-offload gamemoderun %command%`.
   # Without the driver, the command still has to exist; the game simply runs
@@ -96,6 +98,16 @@
     # one card, so nothing is pinned there. Cannot use the by-path identifier
     # because WLR_DRM_DEVICES splits on ':' and PCI paths contain colons.
     environment.sessionVariables.WLR_DRM_DEVICES = "/dev/dri/card1";
+
+    # The pin above only picks sway's display GPU. glvnd still hands every EGL
+    # client NVIDIA's libEGL first (10_nvidia.json sorts before 50_mesa.json),
+    # and that opens /dev/nvidia0 and allocates video memory, so the card never
+    # reaches RTD3: with sway running it sat in D0 ~90% of the time
+    # (2026-12-06). Nothing in the session draws on the NVIDIA card, so give
+    # the whole session Mesa's EGL only. The same mismatch is what stopped
+    # Electron apps from ever drawing a frame (see tetrio.nix). Vulkan (Proton,
+    # `nvidia-offload` games) and GLX don't read this variable.
+    environment.sessionVariables.__EGL_VENDOR_LIBRARY_FILENAMES = "/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json";
 
     # With the proprietary NVIDIA driver loaded, sway puts a red "Proprietary
     # GPU drivers are not supported" swaynag bar on screen at every start
@@ -140,24 +152,65 @@
       {
         nvidia-suspend.serviceConfig.ExecStart = nvidiaSleep "suspend";
         nvidia-resume.serviceConfig.ExecStart = nvidiaSleep "resume";
-
-        # Ollama probes for GPUs once, at startup, and never again. At boot it
-        # ran that probe at ~5.8 s, while nvidia-drm only finished initialising
-        # the card at ~7.6 s, so it found no GPU and ran every model on the CPU
-        # (2026-12-04). The card's DRM node carries no systemd tag, so there is
-        # no device unit to order after; wait for its render node instead. The
-        # by-path name is the PCI address, which is stable across boots (unlike
-        # cardN). Give up after 30 s so Ollama still starts, on the CPU, if the
-        # card never appears.
-        ollama.serviceConfig.ExecStartPre = pkgs.writeShellScript "ollama-wait-for-nvidia" ''
-          for ((i = 0; i < 60; i++)); do
-            [ -e /dev/dri/by-path/pci-0000:01:00.0-render ] && exit 0
-            ${pkgs.coreutils}/bin/sleep 0.5
-          done
-          echo "NVIDIA render node never appeared; Ollama will run on the CPU" >&2
-        '';
       };
+
+    # Load the driver from systemd-modules-load (part of sysinit), so it is in
+    # before any service starts. Left to udev coldplug it arrived at ~10.3 s,
+    # after Ollama had started at ~9.9 s, and Ollama never saw the card
+    # (2026-12-04/06): systemd turns the ollama unit's `DeviceAllow =
+    # char-nvidia-*` names into device numbers from /proc/devices when the
+    # unit starts, and before nvidia.ko registers them there is nothing to
+    # allow. The cgroup then denies /dev/nvidia0 for the life of the service.
+    # Waiting inside the unit (an earlier ExecStartPre fix) can't help, because
+    # the device list is already fixed by then.
+    boot.kernelModules = [
+      "nvidia"
+      "nvidia_uvm"
+    ];
   };
+
+  # Boot the "nvidia" entry by default; the plain (card-off) entry stays in the
+  # menu as the fallback if the NVPCF freezes above come back. systemd-boot has
+  # no "default specialisation" option, and entry files are named after a hash
+  # of their contents, so no `default` glob can pick one out. Instead, after
+  # the installer writes loader.conf, look up which generation it made the
+  # default, find that generation's "(nvidia)" entry and point `default` at it.
+  # If anything is not found, loader.conf is left as the installer wrote it.
+  boot.loader.systemd-boot.extraInstallCommands =
+    let
+      esp = config.boot.loader.efi.efiSysMountPoint;
+    in
+    ''
+      PATH=${
+        lib.makeBinPath (
+          with pkgs;
+          [
+            coreutils
+            gnugrep
+            gnused
+          ]
+        )
+      }:$PATH
+      conf=${esp}/loader/loader.conf
+      cur=$(sed -n 's/^default //p' "$conf")
+      # Strip any boot-counting suffix to get the plain entry id.
+      cur_file=""
+      case "$cur" in
+        "" | *"*"*) ;; # installer fell back to a glob: leave it alone
+        *) cur_file=$(ls ${esp}/loader/entries/"''${cur%.conf}"*.conf 2>/dev/null | head -n1 || true) ;;
+      esac
+      if [ -n "$cur_file" ]; then
+        ver=$(sed -n 's/^version //p' "$cur_file")
+        for e in ${esp}/loader/entries/nixos-*.conf; do
+          if grep -qx "version $ver" "$e" && grep -q '^title .*(nvidia)' "$e"; then
+            id=$(basename "$e" | sed -E 's/\+[0-9]+(-[0-9]+)?\.conf$/.conf/')
+            sed -i "s|^default .*|default $id|" "$conf"
+            echo "systemd-boot: default entry is the nvidia specialisation ($id)"
+            break
+          fi
+        done
+      fi
+    '';
 
   # ── Gaming ──────────────────────────────────────────────────────────────────
   # Steam + gamemode are in common.nix.

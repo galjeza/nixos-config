@@ -3,7 +3,7 @@
 # ── Local LLM for opencode ──────────────────────────────────────────────────
 # Shared by both hosts. Ollama listens on :11434 and opencode talks to its
 # OpenAI-compatible /v1 endpoint (provider blocks in
-# ~/.config/opencode/opencode.jsonc). `desktop` also serves it to the laptop
+# modules/llm-clients.nix). `desktop` also serves it to the laptop
 # over Tailscale; see hosts/desktop/configuration.nix. Which GPU it runs on,
 # and when, is in each host file.
 #
@@ -39,7 +39,7 @@
       # is ~1.3 GB of VRAM (32k at f16 was 0.64 GB). The model goes to 256k,
       # but prefill on the laptop runs at ~170-225 tok/s with the experts in
       # RAM, so re-reading a full 256k context would take ~20-25 min. Must match
-      # `limit.context` in ~/.config/opencode/opencode.jsonc.
+      # `limit.context` in modules/llm-clients.nix.
       OLLAMA_CONTEXT_LENGTH = "131072";
       OLLAMA_KV_CACHE_TYPE = "q8_0"; # needs flash attention
       OLLAMA_FLASH_ATTENTION = "1";

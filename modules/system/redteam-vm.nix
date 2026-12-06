@@ -124,33 +124,25 @@ let
     '';
   };
 
-  # opencode config for the VM: a provider pointed at the DESKTOP's Ollama
-  # (qwen3.6-abliterated-coding, the uncensored coding model) reached over the
-  # HOST's Tailscale via the guestfwd in virtualisation.forwardPorts below. The
-  # baseURL is the in-SLIRP virtual address 10.0.2.100:11434, which QEMU proxies
-  # (host-side `nc`) to desktop:11434 — so the model request egresses the LAPTOP
-  # over Tailscale, never the VM's Mullvad tunnel, and inside the VM the
-  # destination is only a private 10.x addr (allowed by Mullvad `lan set allow`;
-  # the fail-closed killswitch is untouched). This is local infra you own — the
-  # target never sees it — so it's opsec-neutral, and prompts stay on the desktop.
-  # Mirrors the laptop's `ollama-desktop` provider in ~/.config/opencode/opencode.jsonc
-  # (same model + context, so findings never need the cloud). This only ADDS a
-  # provider; the built-in zai-coding-plan (ZHIPU_API_KEY) stays available.
-  opencodeConfig = pkgs.writeText "opencode.json" (
-    builtins.toJSON {
-      "$schema" = "https://opencode.ai/config.json";
-      provider.ollama-desktop = {
-        npm = "@ai-sdk/openai-compatible";
-        name = "Ollama (desktop, via host Tailscale)";
-        options.baseURL = "http://10.0.2.100:11434/v1";
-        models."qwen3.6-abliterated-coding:latest" = {
-          name = "Qwen3.6 Abliterated Coding (desktop)";
-          tools = true;
-          limit.context = 131072;
-        };
-      };
-    }
-  );
+  # opencode + Qwen Code config for the VM: the SAME provider list as the
+  # laptop/desktop (../llm-clients.nix), with the two Ollama URLs swapped for in-SLIRP
+  # virtual addresses that QEMU proxies from the HOST (the guestfwds in
+  # virtualisation.forwardPorts below):
+  #   10.0.2.100:11434 -> the desktop's Ollama, over the host's Tailscale
+  #   10.0.2.101:11434 -> the laptop's own Ollama (host loopback)
+  # So model requests leave via the LAPTOP, never the VM's Mullvad tunnel, and
+  # inside the VM the destination is only a private 10.x addr (allowed by
+  # Mullvad `lan set allow`; the fail-closed killswitch is untouched). This is
+  # local infra you own — the target never sees it — so it's opsec-neutral, and
+  # prompts stay on your machines. The built-in providers (opencode-go,
+  # zai-coding-plan) stay available alongside.
+  # Qwen Code (`llmClients.qwen-code`) gets the same two Ollamas the same way.
+  llmClients = import ../llm-clients.nix {
+    inherit pkgs;
+    localURL = "http://10.0.2.101:11434";
+    desktopURL = "http://10.0.2.100:11434";
+  };
+  opencodeConfig = pkgs.writeText "opencode.json" (builtins.toJSON llmClients.opencodeConfig);
 
   # `opcheck` — fail-closed preflight. Refuses to say OK unless the VM is
   # provably locked to the tunnel RIGHT NOW. The strix() wrapper gates on it.
@@ -460,8 +452,10 @@ in
     # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below),
     # `opencode-go` (DeepSeek-V4.1-Flash etc. on account A — OPENCODE_API_KEY is
     # surfaced from OPENCODE_API_KEY_A in interactiveShellInit below), and
-    # `ollama-desktop` (the desktop GPU's qwen3.6-abliterated-coding over the
-    # host's Tailscale — see opencodeConfig + the guestfwd in forwardPorts).
+    # `ollama` / `ollama-desktop` (qwen3.6-abliterated-coding on the laptop's or
+    # the desktop's Ollama, via host-side guestfwds — see opencodeConfig).
+    llmClients.qwen-code # `qwen` — Qwen Code, same two Ollama models as opencode
+    # (shared settings baked into the wrapper; see ../llm-clients.nix).
     openssh
     xauth # X11 forwarding cookie handling for `ssh -Y` (the browser)
   ];
@@ -585,8 +579,8 @@ in
   systemd.tmpfiles.rules = [
     "d /home/operator/.strix 0700 operator users -"
     "L+ /home/operator/.strix/cli-config.json - - - - /run/ops-secrets/strix-cli-config.json"
-    # opencode config: the `ollama-desktop` provider (desktop GPU over the host's
-    # Tailscale — see opencodeConfig + the guestfwd in forwardPorts). Regenerated
+    # opencode config: the shared provider list (laptop + desktop Ollama via
+    # host-side guestfwds — see opencodeConfig + forwardPorts). Regenerated
     # each boot, so it survives a vm-reset (which wipes the overlay/home).
     "d /home/operator/.config 0755 operator users -"
     "d /home/operator/.config/opencode 0755 operator users -"
@@ -720,6 +714,17 @@ in
       guest.address = "10.0.2.100";
       guest.port = 11434;
       host.address = "100.87.245.34";
+      host.port = 11434;
+    }
+    {
+      # The LAPTOP's own Ollama (the "Ollama (local)" provider), same trick:
+      # host-side `nc` to the host's loopback, where Ollama listens. Needs the
+      # host's Ollama running — on the GPU only in the laptop's `nvidia` boot.
+      from = "guest";
+      proto = "tcp";
+      guest.address = "10.0.2.101";
+      guest.port = 11434;
+      host.address = "127.0.0.1";
       host.port = 11434;
     }
   ];

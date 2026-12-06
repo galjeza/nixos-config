@@ -12,6 +12,7 @@
     ./git.nix
     ./gtk.nix
     ./lazygit.nix
+    ./llm-clients.nix
     ./meld.nix
     ./neovim.nix
     ./rust.nix
