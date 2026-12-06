@@ -74,7 +74,14 @@
         # See modules/system/redteam-vm.nix for the host-side prerequisites.
         redteam-vm = nixpkgs.lib.nixosSystem {
           inherit system;
-          modules = [ ./modules/system/redteam-vm.nix ];
+          modules = [
+            ./modules/system/redteam-vm.nix
+            # Same nightly neovim the hosts run — the shared nvim/ config needs
+            # 0.13 (vim.pack); stable nixpkgs neovim would break it. This adds
+            # ONLY the overlay, not common.nix/home-manager, so the box stays
+            # minimal. Build happens on the host, so it reuses the cached nightly.
+            neovimNightlyModule
+          ];
         };
       };
 

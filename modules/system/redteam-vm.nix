@@ -452,13 +452,17 @@ in
     # --- operating basics (lean on purpose; extend per engagement) ---
     tmux
     zellij
-    neovim
+    neovim # nightly (0.13), via the overlay added to this VM in flake.nix — the
+    # shared nvim/ config (installed into ~/.config/nvim by nvim-config.service)
+    # needs vim.pack, which only exists on 0.13+.
     git
     ripgrep
     python3
     uv # Strix installs with `uv tool install strix-agent`
-    opencode # AI coding agent. Two providers: the built-in `zai-coding-plan`
-    # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below) and
+    opencode # AI coding agent. Providers: the built-in `zai-coding-plan`
+    # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below),
+    # `opencode-go` (DeepSeek-V4.1-Flash etc. on account A — OPENCODE_API_KEY is
+    # surfaced from OPENCODE_API_KEY_A in interactiveShellInit below), and
     # `ollama-desktop` (the desktop GPU's qwen3.6-abliterated-coding over the
     # host's Tailscale — see opencodeConfig + the guestfwd in forwardPorts).
     openssh
@@ -542,6 +546,40 @@ in
     '';
   };
 
+  # ── Shared neovim config ────────────────────────────────────────────────────
+  # Install the repo's nvim/ config (the SAME one the laptop/desktop run) into
+  # the operator's home on first boot, as a WRITABLE copy. It can't be a store
+  # symlink: `vim.pack` (the built-in plugin manager this config uses, Neovim
+  # 0.13+) writes nvim-pack-lock.json next to init.lua whenever it installs or
+  # updates a plugin, and a read-only store path fails that with EROFS — the same
+  # reason the laptop symlinks it out-of-store (see modules/home/neovim.nix). We
+  # COPY rather than share the host repo so the VM's lockfile churn never touches
+  # the host working tree (and so the box carries no repo path). The nightly
+  # neovim the config needs comes from the overlay added to this VM in flake.nix;
+  # plugins clone on the first `nvim` launch, egressing via the tunnel. Copy-once
+  # (guarded on init.lua): it persists on the overlay and your edits survive
+  # reboots, and a `vm-reset` restores it fresh from the rebuilt image. NB: LSP
+  # servers aren't shipped here (no common.nix) — the editor, plugins and theme
+  # work without them; add servers to systemPackages per engagement if you want.
+  systemd.services.nvim-config = {
+    description = "Install the shared neovim config into operator's home";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "operator";
+      RemainAfterExit = true;
+    };
+    path = [ pkgs.coreutils ];
+    script = ''
+      dst=/home/operator/.config/nvim
+      if [ ! -e "$dst/init.lua" ]; then
+        mkdir -p /home/operator/.config
+        rm -rf "$dst"
+        cp -rT --no-preserve=mode,ownership ${../../nvim} "$dst"
+      fi
+    '';
+  };
+
   # Reuse the exact Caido-readiness patch from the home setup (single source).
   environment.etc."strix/pythonpath/sitecustomize.py".source = ../home/strix-caido-readiness.py;
 
@@ -571,6 +609,15 @@ in
     # like the laptop does from ~/.config/secrets/env. The file holds lines like
     # `export ZAI_API_KEY=...` / `export OPENCODE_API_KEY=...`.
     [ -r /run/ops-secrets/env ] && . /run/ops-secrets/env
+    # opencode (the AI coding agent — the `opencode` command, NOT strix) -> the
+    # opencode-go provider (DeepSeek-V4.1-Flash & co) on ACCOUNT A. models.dev's
+    # `opencode`/`opencode-go` providers both read OPENCODE_API_KEY, but the
+    # secrets env only defines the per-account OPENCODE_API_KEY_A/_B (the strix
+    # pool), so surface account A's key as the bare OPENCODE_API_KEY opencode
+    # looks for. Account b stays reachable by strix via STRIX_ACCOUNT=b, and the
+    # strix() wrapper sets its own OPENCODE_API_KEY inline, so this global export
+    # never changes strix's behaviour. Mirrors the laptop's opencode-go auth.
+    export OPENCODE_API_KEY="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}"
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
       local cfg provider model pp rc
