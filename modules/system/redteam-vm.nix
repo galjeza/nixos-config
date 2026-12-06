@@ -124,6 +124,37 @@ let
     '';
   };
 
+  # opencode config for the VM: a provider pointed at the DESKTOP's Ollama
+  # (qwen3.6-abliterated-coding, the uncensored coding model) reached over the
+  # HOST's Tailscale via the guestfwd in virtualisation.forwardPorts below. The
+  # baseURL is the in-SLIRP virtual address 10.0.2.100:11434, which QEMU proxies
+  # (host-side `nc`) to desktop:11434 — so the model request egresses the LAPTOP
+  # over Tailscale, never the VM's Mullvad tunnel, and inside the VM the
+  # destination is only a private 10.x addr (allowed by Mullvad `lan set allow`;
+  # the fail-closed killswitch is untouched). This is local infra you own — the
+  # target never sees it — so it's opsec-neutral, and prompts stay on the desktop.
+  # Mirrors the laptop's `ollama-desktop` provider in ~/.config/opencode/opencode.jsonc
+  # (same model + context, so findings never need the cloud). This only ADDS a
+  # provider; the built-in zai-coding-plan (ZHIPU_API_KEY) stays available.
+  opencodeConfig = pkgs.writeText "opencode.json" (
+    builtins.toJSON {
+      "$schema" = "https://opencode.ai/config.json";
+      provider.ollama-desktop = {
+        npm = "@ai-sdk/openai-compatible";
+        name = "Ollama (desktop, via host Tailscale)";
+        options.baseURL = "http://10.0.2.100:11434/v1";
+        models."qwen3.6-abliterated-coding:latest" = {
+          name = "Qwen3.6 Abliterated Coding (desktop)";
+          tools = true;
+          limit = {
+            context = 131072;
+            output = 16384;
+          };
+        };
+      };
+    }
+  );
+
   # `opcheck` — fail-closed preflight. Refuses to say OK unless the VM is
   # provably locked to the tunnel RIGHT NOW. The strix() wrapper gates on it.
   preflight = pkgs.writeShellApplication {
@@ -426,9 +457,10 @@ in
     ripgrep
     python3
     uv # Strix installs with `uv tool install strix-agent`
-    opencode # AI coding agent; z.ai GLM via the built-in `zai-coding-plan`
-    # provider, which reads ZHIPU_API_KEY from the secrets share (sourced below).
-    # No opencode.jsonc needed — the provider + env var is the whole wiring.
+    opencode # AI coding agent. Two providers: the built-in `zai-coding-plan`
+    # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below) and
+    # `ollama-desktop` (the desktop GPU's qwen3.6-abliterated-coding over the
+    # host's Tailscale — see opencodeConfig + the guestfwd in forwardPorts).
     openssh
     xauth # X11 forwarding cookie handling for `ssh -Y` (the browser)
   ];
@@ -518,6 +550,12 @@ in
   systemd.tmpfiles.rules = [
     "d /home/operator/.strix 0700 operator users -"
     "L+ /home/operator/.strix/cli-config.json - - - - /run/ops-secrets/strix-cli-config.json"
+    # opencode config: the `ollama-desktop` provider (desktop GPU over the host's
+    # Tailscale — see opencodeConfig + the guestfwd in forwardPorts). Regenerated
+    # each boot, so it survives a vm-reset (which wipes the overlay/home).
+    "d /home/operator/.config 0755 operator users -"
+    "d /home/operator/.config/opencode 0755 operator users -"
+    "L+ /home/operator/.config/opencode/opencode.json - - - - ${opencodeConfig}"
   ];
 
   # The `strix` wrapper — a bash port of modules/home/strix.nix: the same
@@ -619,6 +657,26 @@ in
       from = "host";
       host.port = 2222;
       guest.port = 22;
+    }
+    {
+      # Desktop Ollama reachability WITHOUT a hole in the Mullvad killswitch.
+      # `from = "guest"` makes QEMU run `nc` ON THE HOST (the laptop) to
+      # 100.87.245.34:11434 (the desktop's Tailscale IP) whenever the guest
+      # connects to 10.0.2.100:11434. So the model request egresses the LAPTOP
+      # over Tailscale to the desktop GPU — it never touches the VM's Mullvad
+      # tunnel — and inside the VM the destination is a private 10.x address that
+      # `lan set allow` already permits, so the killswitch stays fail-closed for
+      # everything else (Strix target traffic still exits only via Mullvad).
+      # opencode points at http://10.0.2.100:11434 (see opencodeConfig above).
+      # NB: if you ever also run Mullvad on the LAPTOP, its killswitch must allow
+      # Tailscale (the pending laptop Mullvad+Tailscale split) or this host-side
+      # hop breaks. Update the IP here if the desktop's Tailscale address changes.
+      from = "guest";
+      proto = "tcp";
+      guest.address = "10.0.2.100";
+      guest.port = 11434;
+      host.address = "100.87.245.34";
+      host.port = 11434;
     }
   ];
 
