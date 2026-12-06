@@ -152,6 +152,25 @@
       {
         nvidia-suspend.serviceConfig.ExecStart = nvidiaSleep "suspend";
         nvidia-resume.serviceConfig.ExecStart = nvidiaSleep "resume";
+
+        # Ollama discovers its GPUs once, at process start, and caches that for
+        # the process's whole life. With finegrained RTD3 the 4070 sits in
+        # D3cold when idle, and if Ollama (re)starts in that window its Vulkan
+        # enumeration misses the card and it then runs 100% on CPU until the
+        # next restart — silent, visible only as slowness (`ollama ps` shows
+        # CPU). Boots are fine (card freshly awake); a `rebuild` or crash that
+        # restarts the unit while the card sleeps is what bites (seen
+        # 2026-12-06). Wake the card to D0 just before `serve` starts, so
+        # discovery always sees it; it drops back to RTD3 once Ollama unloads
+        # the model, so idle battery is unaffected. This is NOT the cgroup
+        # DeviceAllow race the boot.kernelModules comment below rules out — here
+        # the devices are allowed, the card is merely asleep. Leading `-`: a
+        # failed wake never blocks `serve` (degrades to the CPU fallback, never
+        # worse). nvidia-smi is version-matched to the loaded driver through the
+        # package reference, so no NVML mismatch.
+        ollama.serviceConfig.ExecStartPre = lib.mkBefore [
+          "-${config.hardware.nvidia.package.bin}/bin/nvidia-smi --query-gpu=name --format=csv,noheader"
+        ];
       };
 
     # Load the driver from systemd-modules-load (part of sysinit), so it is in
