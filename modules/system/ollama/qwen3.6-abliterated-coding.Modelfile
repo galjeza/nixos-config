@@ -2,8 +2,9 @@
 # (modules/system/ollama.nix) from the pulled base below. This is the model we
 # actually use in opencode: the same abliterated Qwen3.6 MoE weights as the
 # base, but with coding-tuned sampling (temperature 0.6 instead of the base's
-# 1.0, flat penalties), which is steadier for writing code. It shares the base's
-# 24 GB weight blob on disk, so it costs nothing extra to keep alongside it.
+# 1.0; presence penalty explained below), which is steadier for writing code.
+# It shares the base's 24 GB weight blob on disk, so it costs nothing extra to
+# keep alongside it.
 #
 # FROM references the base by NAME (not a blob path), so `ollama create` can
 # rebuild this on a fresh machine once loadModels has pulled the base. Keep this
@@ -13,7 +14,12 @@ TEMPLATE {{ .Prompt }}
 RENDERER qwen3.5
 PARSER qwen3.5
 PARAMETER min_p 0
-PARAMETER presence_penalty 0
+# Qwen's "precise coding" preset says 0, but its card (huggingface.co/Qwen/
+# Qwen3.6-35B-A3B) says to raise this (range 0-2) "to reduce endless
+# repetitions", which this model kept falling into. 1.5 is the value Qwen's
+# other presets use; the card warns higher values may cause occasional
+# language mixing. If that shows up, try 1.0.
+PARAMETER presence_penalty 1.5
 PARAMETER repeat_penalty 1
 PARAMETER temperature 0.6
 PARAMETER top_k 20

@@ -146,10 +146,7 @@ let
         models."qwen3.6-abliterated-coding:latest" = {
           name = "Qwen3.6 Abliterated Coding (desktop)";
           tools = true;
-          limit = {
-            context = 131072;
-            output = 16384;
-          };
+          limit.context = 131072;
         };
       };
     }

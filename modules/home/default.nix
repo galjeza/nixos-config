@@ -10,6 +10,7 @@
     ./foot.nix
     ./gh.nix
     ./git.nix
+    ./gtk.nix
     ./lazygit.nix
     ./meld.nix
     ./neovim.nix
@@ -18,6 +19,7 @@
     ./sway.nix
     ./tetrio.nix
     ./theme.nix
+    ./thunar.nix
     ./xdg.nix
     ./zellij.nix
     ./zsh.nix
@@ -123,7 +125,6 @@
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed
-    thunar # gui file manager
     loupe # gnome image viewer — opens svg, png, jpg, etc.
     libreoffice # office suite — open/view/edit docx (with images), odt, xlsx, etc.
     opencode

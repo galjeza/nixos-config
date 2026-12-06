@@ -156,6 +156,7 @@
     anydesk
     zip
     unzip
+    file-roller # archive backend for Thunar's "Extract here" (thunar-archive-plugin)
     iw # wifi link/signal/regdomain diagnostics
     pciutils # lspci
     usbutils # lsusb
@@ -243,6 +244,22 @@
     # it SVG-only tray icons (blueman) fall back to sway's red ":(".
     wrapperFeatures.gtk = true;
   };
+
+  # Thunar, with the pieces Xfce normally supplies and a bare sway session
+  # doesn't. As a plain package it has no "Extract here", no trash, no
+  # automount and no thumbnails; each line below brings one of those back.
+  # The home side (terminal action, default handlers) is 'modules/home/thunar.nix'.
+  programs.thunar = {
+    enable = true;
+    plugins = with pkgs; [
+      thunar-archive-plugin # right-click "Extract here" / "Create archive" (backend: file-roller)
+      thunar-volman # automount + open removable drives
+      thunar-media-tags-plugin # audio tags in Properties, tag-based bulk rename
+    ];
+  };
+  programs.xfconf.enable = true; # where Thunar persists its own settings
+  services.gvfs.enable = true; # trash, mounting, smb/sftp/mtp (phones) in the side pane
+  services.tumbler.enable = true; # thumbnails: images, video, pdf, fonts
 
   # nix-ld: allow dynamically linked FHS binaries (e.g. prebuilt Electron) to run.
   programs.nix-ld = {
