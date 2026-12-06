@@ -6,7 +6,21 @@ let
   # aliases below run inside zsh, so this stays a literal "$HOME/..." rather
   # than the expanded home-manager path.
   flakeDir = "$HOME/nixos-config";
+
+  # `rebuild`/`rebuild-test` must stay in the booted specialisation. A plain
+  # `nixos-rebuild switch` activates the base toplevel, which drops you OUT of a
+  # booted specialisation (on lenovo-yoga that is `nvidia`: the NVIDIA driver,
+  # the Ollama GPU-wake ExecStartPre, the EGL pins) until the next reboot.
+  # Detect the booted specialisation from its nixos tag — a specialisation sets
+  # system.nixos.tags = [ "<name>" ], which prepends "<name>-" to nixos-version,
+  # while base and desktop versions start with a digit — and re-pass it as
+  # --specialisation. Each specialisation must tag itself with its own name for
+  # this to fire; where there is none (desktop, yoga base) the substitution is
+  # empty and this is a plain switch. `boot` stays plain: it only stages the
+  # next boot, which already defaults to the nvidia entry.
+  bootedSpecFlag = ''$(v=$(cat /run/booted-system/nixos-version 2>/dev/null); f=''${v%%-*}; case "$f" in [0-9]*|"") ;; *) printf -- "--specialisation %s" "$f" ;; esac)'';
   nixosRebuild = action: "sudo nixos-rebuild ${action} --flake ${flakeDir}";
+  nixosRebuildSpec = action: "sudo nixos-rebuild ${action} ${bootedSpecFlag} --flake ${flakeDir}";
 
   # Red-team attack VM (modules/system/redteam-vm.nix). build-vm needs NO sudo,
   # and its writable overlay (ops.qcow2) + `result` symlink live in ~/ops.
@@ -99,11 +113,11 @@ in
       # same alias does the right thing on every machine instead of applying
       # the laptop's config to the desktop.
       # Note: /etc/nixos is not a flake checkout here.
-      rebuild = nixosRebuild "switch";
-      rebuild-test = nixosRebuild "test";
+      rebuild = nixosRebuildSpec "switch";
+      rebuild-test = nixosRebuildSpec "test";
       rebuild-boot = nixosRebuild "boot";
 
-      rebuild-update = "nix flake update --flake ${flakeDir} && ${nixosRebuild "switch"}";
+      rebuild-update = "nix flake update --flake ${flakeDir} && ${nixosRebuildSpec "switch"}";
 
       # Attack-VM helpers (mirror the rebuild family). The VM is HEADLESS: these
       # boot it detached in the background (console -> ~/ops/vm.log) and drop you
