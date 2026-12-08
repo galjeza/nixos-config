@@ -105,6 +105,17 @@ let
     "ua"
   ];
 
+  # Sticky-exit ports. Each is a STABLE single-relay SOCKS exit (one fixed IP, no
+  # rotation) on top of the same tunnel — for authenticated/stateful work. The
+  # agent/operator uses one; if its IP gets blocked, move to the next port for a
+  # fresh stable IP, all without a tunnel reconnect. One glider instance per port
+  # (glider's forward set is per-process, so distinct relays need distinct procs).
+  stickyPorts = [
+    1081
+    1082
+    1083
+  ];
+
   # `vpn-relay [cc]` — change the Mullvad EXIT country and reconnect.
   vpnRelay = pkgs.writeShellApplication {
     name = "vpn-relay";
@@ -225,6 +236,195 @@ let
         echo "opcheck OK -> egress via $iface, lockdown armed [am.i.mullvad.net unreachable from this relay; structural gate passed]"
       fi
     '';
+  };
+
+  # ── Rotating-exit SOCKS proxy (no-reconnect IP rotation) ────────────────────
+  # One stable tunnel, but each CONNECTION can egress a different Mullvad relay by
+  # going through that relay's built-in SOCKS5 proxy (10.124.x.x:1080, resolvable
+  # inside the tunnel as <relay>-socks5-NNN.relays.mullvad.net). glider load-
+  # balances new connections round-robin across the whole EU relay pool, so the
+  # exit IP rotates with NO reconnect/pause — the tunnel, routes and killswitch
+  # never move (data-plane only). Native multihop stays ON: non-rotated traffic
+  # keeps its 2-hop privacy; rotated traffic takes a 3rd hop (tunnel exit ->
+  # SOCKS relay). This is a 2nd hop ON TOP of the tunnel, so if the tunnel is down
+  # the SOCKS upstreams (10.124.x.x, in-tunnel only) are unreachable -> fail-closed,
+  # same guarantee as everything else.
+
+  # `eu-relay-socks` — print every EU Mullvad WireGuard relay's SOCKS5 hostname,
+  # one per line. Shared by the pool (rotating) and sticky generators. Uses
+  # `mullvad relay list` (the daemon's local cache — no extra egress), keeps EU
+  # relays only (the europeanCodes list), and derives the SOCKS5 name from the
+  # WireGuard name (at-vie-wg-001 -> at-vie-wg-socks5-001.relays.mullvad.net).
+  euRelaySocks = pkgs.writeShellApplication {
+    name = "eu-relay-socks";
+    runtimeInputs = [
+      config.services.mullvad-vpn.package
+      pkgs.gawk
+    ];
+    text = ''
+      mullvad relay list | gawk -v codes="${lib.concatStringsSep " " europeanCodes}" '
+        BEGIN { n = split(codes, a, " "); for (i = 1; i <= n; i++) eu[a[i]] = 1 }
+        # Country header: no leading space, ends with "(cc)". Capture cc.
+        /^[A-Za-z].*\([a-z][a-z]\)[[:space:]]*$/ {
+          cc = $0; sub(/.*\(/, "", cc); sub(/\).*/, "", cc); cur = cc; next
+        }
+        # WireGuard relay line: "<cc>-<city>-wg-NNN (<ips>) - hosted by ...". (The
+        # protocol label "WireGuard" is no longer printed now that every relay is
+        # WireGuard; the -wg-NNN hostname is the reliable marker — bridges are -br-.)
+        /-wg-[0-9]+ \(/ {
+          if (cur in eu) {
+            host = $1
+            sub(/-[0-9]+$/, "-socks5&", host)   # at-vie-wg-001 -> at-vie-wg-socks5-001
+            print host ".relays.mullvad.net"
+          }
+        }
+      '
+    '';
+  };
+
+  # `vpn-pool-gen` — regenerate glider's ROUND-ROBIN forwarder list over the whole
+  # EU relay set. Writes /run/vpn-pool/glider.conf (listen :1080). Run by the
+  # rotator service's ExecStartPre; `vpn-pool-refresh` restarts to re-pull.
+  vpnPoolGen = pkgs.writeShellApplication {
+    name = "vpn-pool-gen";
+    runtimeInputs = [
+      euRelaySocks
+      pkgs.gnused
+      pkgs.coreutils
+    ];
+    text = ''
+      mkdir -p /run/vpn-pool
+      conf=/run/vpn-pool/glider.conf
+      tmp=$(mktemp)
+      {
+        # Listen on :1080 (all interfaces). eth0:1080 is dropped by the inbound
+        # firewall (not in allowedTCPPorts); docker0:1080 is opened so the Strix
+        # sandbox reaches it at host.docker.internal:1080; 127.0.0.1 serves the
+        # host `rot`/`rotsh`. check=disable: no background health probing (no
+        # constant traffic fanned across every relay — the pool is fresh each
+        # start; a dead relay just fails one connection).
+        echo "listen=socks5://:1080"
+        echo "strategy=rr"
+        echo "check=disable"
+        eu-relay-socks | sed 's#^#forward=socks5://#; s#$#:1080#'
+      } > "$tmp"
+      # Sanity: must have at least one forwarder, else keep any existing conf.
+      if ! grep -q '^forward=' "$tmp"; then
+        rm -f "$tmp"
+        echo "vpn-pool-gen: no EU relays found (tunnel down, or relay-list format changed) — keeping previous pool" >&2
+        [ -s "$conf" ] && exit 0
+        exit 1
+      fi
+      mv "$tmp" "$conf"
+      echo "vpn-pool-gen: $(grep -c '^forward=' "$conf") EU exit relays in the pool"
+    '';
+  };
+
+  # `vpn-sticky-gen` — pin each sticky port to one DISTINCT EU relay (a stable exit
+  # IP, no rotation). Writes /run/vpn-pool/sticky-<port>.conf. Run by the
+  # vpn-sticky-gen service; `sticky-swap` restarts it to re-roll to fresh relays.
+  vpnStickyGen = pkgs.writeShellApplication {
+    name = "vpn-sticky-gen";
+    runtimeInputs = [
+      euRelaySocks
+      pkgs.coreutils
+    ];
+    text = ''
+      mkdir -p /run/vpn-pool
+      ports="${lib.concatMapStringsSep " " toString stickyPorts}"
+      mapfile -t pool < <(eu-relay-socks | shuf)
+      if [ "''${#pool[@]}" -eq 0 ]; then
+        echo "vpn-sticky-gen: no EU relays found (tunnel down?) — keeping previous sticky confs" >&2
+        exit 0
+      fi
+      i=0
+      for p in $ports; do
+        # First N picks are distinct (pool size >> number of sticky ports); the
+        # modulo is just a safety wrap if the pool is ever smaller than N.
+        r="''${pool[$((i % ''${#pool[@]}))]}"
+        i=$((i + 1))
+        {
+          echo "listen=socks5://:$p"
+          echo "check=disable"
+          echo "forward=socks5://$r:1080"
+        } > "/run/vpn-pool/sticky-$p.conf"
+      done
+      echo "vpn-sticky-gen: sticky ports [$ports] pinned to distinct EU relays"
+    '';
+  };
+
+  # `poolcheck` — prove the rotator egresses via Mullvad AND actually rotates.
+  # Fail-closed: a non-Mullvad answer (or none) through the proxy is a hard fail.
+  poolcheck = pkgs.writeShellApplication {
+    name = "poolcheck";
+    runtimeInputs = [
+      pkgs.curl
+      pkgs.jq
+      pkgs.systemd
+    ];
+    text = ''
+      fail() { echo "poolcheck: NOT OK — $1" >&2; exit 1; }
+      systemctl is-active --quiet vpn-rotator || fail "vpn-rotator service not running"
+      probe() { curl -s --max-time 20 --socks5-hostname 127.0.0.1:1080 https://am.i.mullvad.net/json 2>/dev/null || true; }
+
+      j1=$(probe)
+      [ -n "$j1" ] || fail "no answer through the rotator (tunnel down? empty pool? fail-closed)"
+      printf '%s' "$j1" | jq -e '.mullvad_exit_ip == true' >/dev/null 2>&1 \
+        || fail "LEAK/mismatch — the proxy exit is NOT a Mullvad IP ($(printf '%s' "$j1" | jq -r '.ip // "?"'))"
+      ip1=$(printf '%s' "$j1" | jq -r '.ip // "?"')
+      h1=$(printf '%s' "$j1" | jq -r '.mullvad_exit_ip_hostname // "?"')
+
+      # A second probe is a new TCP connection -> next relay in round-robin.
+      j2=$(probe)
+      ip2=$(printf '%s' "$j2" | jq -r '.ip // "?"')
+      h2=$(printf '%s' "$j2" | jq -r '.mullvad_exit_ip_hostname // "?"')
+
+      echo "poolcheck OK — exit1 $ip1 ($h1) | exit2 $ip2 ($h2)"
+      if [ "$ip1" != "$ip2" ]; then
+        echo "rotation CONFIRMED — exit IP changed between connections"
+      else
+        echo "note: same exit twice — pool may be tiny, or rr landed the same relay; run again to confirm"
+      fi
+    '';
+  };
+
+  # `vpn-pool-refresh` — re-pull the relay list and restart the rotator.
+  vpnPoolRefresh = pkgs.writeShellApplication {
+    name = "vpn-pool-refresh";
+    runtimeInputs = [ pkgs.systemd ];
+    text = ''
+      sudo systemctl restart vpn-rotator && echo "vpn pool refreshed (rotator restarted)"
+    '';
+  };
+
+  # `sticky-swap` — re-roll ALL sticky ports to fresh distinct relays (new stable
+  # IPs). Restarts the generator then each sticky instance. Use it when a sticky
+  # exit IP has been blocked; no tunnel reconnect, so nothing else is disrupted.
+  stickySwap = pkgs.writeShellApplication {
+    name = "sticky-swap";
+    runtimeInputs = [ pkgs.systemd ];
+    text = ''
+      units="vpn-sticky-gen ${lib.concatMapStringsSep " " (p: "vpn-sticky-${toString p}") stickyPorts}"
+      # shellcheck disable=SC2086
+      sudo systemctl restart $units && echo "sticky exits re-rolled: ${
+        lib.concatMapStringsSep ", " (p: ":${toString p}") stickyPorts
+      }"
+    '';
+  };
+
+  # One glider instance per sticky port: a single-relay (stable-IP) SOCKS server
+  # reading /run/vpn-pool/sticky-<port>.conf (written by vpn-sticky-gen).
+  mkStickyService = port: {
+    description = "Sticky single-relay SOCKS exit on :${toString port} (stable IP)";
+    after = [ "vpn-sticky-gen.service" ];
+    requires = [ "vpn-sticky-gen.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${pkgs.glider}/bin/glider -config /run/vpn-pool/sticky-${toString port}.conf";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
   };
 in
 {
@@ -430,10 +630,74 @@ in
     '';
   };
 
+  # ── Rotating-exit SOCKS proxy service ───────────────────────────────────────
+  # glider serves a local SOCKS5 on :1080 and round-robins each new connection
+  # across the EU relay-SOCKS pool (regenerated by vpn-pool-gen on every start).
+  # Reach it at 127.0.0.1:1080 from the host (`rot`/`rotsh`) and at
+  # host.docker.internal:1080 from the Strix sandbox. Ordered after the tunnel is
+  # configured; if the tunnel is down the upstreams are unreachable (fail-closed).
+  systemd.services.vpn-rotator = {
+    description = "Rotating-exit SOCKS5 over Mullvad per-relay proxies (round-robin)";
+    after = [
+      "mullvad-setup.service"
+      "docker.service"
+    ];
+    wants = [ "mullvad-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "simple";
+      ExecStartPre = "${vpnPoolGen}/bin/vpn-pool-gen";
+      ExecStart = "${pkgs.glider}/bin/glider -config /run/vpn-pool/glider.conf";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
+
+  # Sticky exits: pick distinct EU relays (oneshot), then one glider per sticky
+  # port serving a STABLE single-relay exit. `sticky-swap` restarts these to
+  # re-roll. Kept separate from vpn-rotator so a pool refresh never disturbs them.
+  systemd.services.vpn-sticky-gen = {
+    description = "Pin each sticky port to a distinct EU relay (stable exit IPs)";
+    after = [ "mullvad-setup.service" ];
+    wants = [ "mullvad-setup.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${vpnStickyGen}/bin/vpn-sticky-gen";
+    };
+  };
+  systemd.services.vpn-sticky-1081 = mkStickyService 1081;
+  systemd.services.vpn-sticky-1082 = mkStickyService 1082;
+  systemd.services.vpn-sticky-1083 = mkStickyService 1083;
+
+  # /run/vpn-pool holds the generated glider configs; create it up front so the
+  # generators and services don't depend on each other's ordering to make it.
+  systemd.tmpfiles.settings."10-vpn-pool"."/run/vpn-pool".d = {
+    mode = "0755";
+    user = "root";
+    group = "root";
+  };
+
+  # Open the rotator (:1080) and the sticky ports ONLY on the Docker bridge (so the
+  # Strix sandbox reaches them at host.docker.internal:<port>). eth0 stays dropped —
+  # these ports are NOT in the global allowedTCPPorts; only this per-interface allow
+  # opens them, and only on docker0.
+  networking.firewall.interfaces.docker0.allowedTCPPorts = [ 1080 ] ++ stickyPorts;
+
   # Confirmation + manual exit control.
   environment.systemPackages = with pkgs; [
     preflight # `opcheck` — fail-closed preflight before you operate
     vpnRelay # `vpn-relay [cc]` — change the Mullvad exit (alias: `vpnrelay`)
+    # --- rotating-exit IP (no-reconnect rotation via per-relay SOCKS) ---
+    euRelaySocks # `eu-relay-socks` — list EU relay SOCKS hostnames (debug helper)
+    vpnPoolGen # `vpn-pool-gen` — (re)build the round-robin EU relay pool
+    vpnPoolRefresh # `vpn-pool-refresh` — re-pull the pool + restart the rotator
+    vpnStickyGen # `vpn-sticky-gen` — pin the sticky ports to distinct EU relays
+    stickySwap # `sticky-swap` — re-roll the sticky exits to fresh stable IPs
+    poolcheck # `poolcheck` — prove the rotator exits via Mullvad AND rotates
+    glider # the SOCKS5 load-balancer (runs the rotator + sticky services)
+    proxychains-ng # `proxychains4 -q <tool>` for tools that ignore ALL_PROXY
     # --- housekeeping / confirmation ---
     curl
     jq
@@ -574,6 +838,82 @@ in
   # Reuse the exact Caido-readiness patch from the home setup (single source).
   environment.etc."strix/pythonpath/sitecustomize.py".source = ../home/strix-caido-readiness.py;
 
+  # ── Strix rotation Skill ────────────────────────────────────────────────────
+  # Teaches the agent that a rotating-exit SOCKS proxy exists and WHEN to use it
+  # (rotate for high-volume discovery / on rate limits; keep the stable tunnel IP
+  # for authenticated/multi-step exploitation so sessions don't break). Strix does
+  # NOT auto-load custom skills, so the strix() wrapper force-loads it with
+  # `--skills operator/ip_rotation` (STRIX_SKILLS_DIR=/etc/strix/skills, set there).
+  # `description` frontmatter is mandatory — it's what the agent sees in the catalog.
+  environment.etc."strix/skills/operator/ip_rotation.md".text = ''
+    ---
+    name: ip_rotation
+    description: A local rotating SOCKS proxy that changes your source exit IP per connection. Use it whenever you need to rotate your IP — e.g. when a target rate-limits, throttles or blocks your IP. Keep the stable tunnel IP for authenticated or multi-step steps.
+    ---
+
+    # IP rotation via the rotating SOCKS proxy
+
+    A rotating-exit SOCKS5 proxy is available at `host.docker.internal:1080`. Each new
+    connection through it egresses from a different Mullvad exit IP (round-robin),
+    with no reconnect and no pause. Every exit is a Mullvad relay — authorized
+    infrastructure, not a real-IP leak.
+
+    ## Use it when you need to
+    Reach for it whenever rotating your source IP would help — you are the judge.
+    Typical cases:
+    - A target rate-limits, throttles, or blocks your IP (429 / 403 / "rate limited").
+    - High-volume discovery/fuzzing where one source IP would trip a per-IP limit.
+    - You want to spread requests so no single source IP stands out.
+
+    ## When NOT to use it (use a STABLE exit instead)
+    - Authenticated sessions or any multi-step exploit chain (login -> CSRF -> action):
+      the per-connection IP change breaks sessions and trips anti-fraud. Use a stable
+      exit (below), not the rotating `:1080`.
+    - Raw-socket or UDP scans (nmap -sS/-sU, masscan): SOCKS cannot carry them; they
+      exit the normal tunnel regardless.
+
+    ## Need a stable IP? (authenticated / multi-step work)
+    There are stable single-relay exits at `host.docker.internal:1081`, `:1082`,
+    `:1083`. Each is ONE fixed Mullvad exit IP (no rotation), so a session stays on
+    the same IP. Use one for stateful work:
+
+        ALL_PROXY=socks5h://host.docker.internal:1081 <command>
+
+    If that stable IP gets rate-limited or blocked, switch to the next port
+    (`:1082`, then `:1083`) for a fresh stable IP — no reconnect, nothing else is
+    disrupted. (The plain tunnel, i.e. no proxy at all, is also a stable exit.)
+
+    ## How to use it (from the terminal tool)
+    Set the proxy for that one command's environment:
+
+        ALL_PROXY=socks5h://host.docker.internal:1080 <command>
+
+    e.g.
+
+        ALL_PROXY=socks5h://host.docker.internal:1080 ffuf -w words.txt -u https://target/FUZZ
+
+    For tools that ignore ALL_PROXY, use the tool's own flag, e.g.
+    `--proxy socks5h://host.docker.internal:1080`.
+
+    ## Confirm rotation is live
+
+        curl --socks5-hostname host.docker.internal:1080 https://am.i.mullvad.net/json
+
+    Run it twice: `mullvad_exit_ip` must be true and the `ip` should differ.
+  '';
+
+  # proxychains config for host tools that ignore ALL_PROXY (used by `rot`/`rotsh`
+  # via `proxychains4 -q`). Points at the local rotator; proxy_dns resolves at the
+  # exit so lookups don't sidestep the rotation.
+  environment.etc."proxychains.conf".text = ''
+    strict_chain
+    proxy_dns
+    tcp_read_time_out 15000
+    tcp_connect_time_out 8000
+    [ProxyList]
+    socks5 127.0.0.1 1080
+  '';
+
   # Link ~/.strix/cli-config.json to the host-provided key: drop it at
   # ~/.config/redteam/secrets/strix-cli-config.json on the host.
   systemd.tmpfiles.rules = [
@@ -609,8 +949,40 @@ in
     # strix() wrapper sets its own OPENCODE_API_KEY inline, so this global export
     # never changes strix's behaviour. Mirrors the laptop's opencode-go auth.
     export OPENCODE_API_KEY="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}"
+
+    # Where Strix looks for custom skills (the ip_rotation skill lives here). The
+    # strix() wrapper force-loads it, since Strix doesn't auto-load custom skills.
+    export STRIX_SKILLS_DIR="/etc/strix/skills"
+
+    # ── Rotating-exit helpers for YOUR manual tools ───────────────────────────
+    # `rot <cmd>` runs one command through the local rotating SOCKS proxy (a fresh
+    # exit IP per connection); `rotsh` drops you into a subshell where everything
+    # is routed through it. Scoped to the wrapped command only — model/control
+    # traffic is never captured (no global proxy is set). Raw-socket/UDP tools
+    # can't be proxied; for those use `vpn-relay` to move the tunnel exit instead.
+    rot() {
+      ALL_PROXY="socks5h://127.0.0.1:1080" all_proxy="socks5h://127.0.0.1:1080" \
+      HTTPS_PROXY="socks5h://127.0.0.1:1080" https_proxy="socks5h://127.0.0.1:1080" \
+      HTTP_PROXY="socks5h://127.0.0.1:1080" http_proxy="socks5h://127.0.0.1:1080" \
+        "$@"
+    }
+    rotsh() {
+      echo "rotsh: all traffic in this shell routes through the rotating exit (exit to leave)"
+      env ALL_PROXY="socks5h://127.0.0.1:1080" all_proxy="socks5h://127.0.0.1:1080" \
+          HTTPS_PROXY="socks5h://127.0.0.1:1080" https_proxy="socks5h://127.0.0.1:1080" \
+          HTTP_PROXY="socks5h://127.0.0.1:1080" http_proxy="socks5h://127.0.0.1:1080" \
+          "''${SHELL:-/run/current-system/sw/bin/bash}"
+    }
+
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
+      # Force-load the IP-rotation skill into the root agent (Strix won't auto-load
+      # custom skills). Skip if you pass your own --skills — then add
+      # operator/ip_rotation to your list yourself. Coexists with --instruction*.
+      case " $* " in
+        *" --skills "*|*" --skills="*) : ;;
+        *) set -- --skills operator/ip_rotation "$@" ;;
+      esac
       local cfg provider model pp rc
       pp="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}"
       provider="''${STRIX_PROVIDER:-opencode}"
