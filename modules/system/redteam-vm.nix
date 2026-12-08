@@ -673,11 +673,17 @@ in
   # ── Headless access (SSH in from the host) ──────────────────────────────────
   # graphics=false below means QEMU opens NO GUI window and the serial console
   # no longer floods your shell; you reach the box over SSH instead. QEMU user-
-  # net forwards host 127.0.0.1:2222 -> guest :22. The killswitch needs no change:
-  # an inbound SSH connection's replies are `ct state established`, which Mullvad's
-  # lockdown and the forward backstop both already allow. Password auth is on
-  # (operator/operator); that's fine for a localhost-only forwarded port on a
-  # disposable box — not exposed.
+  # net forwards host 127.0.0.1:2222 -> guest :22 (host.address below — QEMU's
+  # default "" binds 0.0.0.0, i.e. every host interface). The killswitch needs no
+  # change: an inbound SSH connection's replies are `ct state established`, which
+  # Mullvad's lockdown and the forward backstop both already allow. Password auth
+  # is on (operator/operator); that's fine ONLY because the port is loopback-only —
+  # operator has passwordless sudo and can read the Mullvad account + API keys.
+  #
+  # sshd starts after mullvad-setup, so on the first boot after `vm-reset` (no
+  # persisted lockdown yet) you can't get a shell until the killswitch is armed.
+  # `after` only orders: if mullvad-setup fails, sshd still starts (no lockout).
+  systemd.services.sshd.after = [ "mullvad-setup.service" ];
   services.openssh = {
     enable = true;
     settings = {
@@ -693,6 +699,7 @@ in
   virtualisation.forwardPorts = [
     {
       from = "host";
+      host.address = "127.0.0.1"; # default "" = 0.0.0.0 (LAN-reachable)
       host.port = 2222;
       guest.port = 22;
     }
@@ -776,7 +783,7 @@ in
   ];
 
   # ── VM sizing / console ─────────────────────────────────────────────────────
-  virtualisation.memorySize = 4096;
+  virtualisation.memorySize = 12288; # 12 GiB
   virtualisation.cores = 4;
   # Root overlay (ops.qcow2) cap. 8 GB was too small: Docker's Strix-sandbox +
   # Caido images, the uv-installed CPython 3.12 + strix-agent wheels, and the
