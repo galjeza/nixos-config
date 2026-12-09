@@ -1,13 +1,13 @@
 { ... }:
 # Single source of truth for colours and the UI font.
 #
-# Everything that paints chrome — sway, swaylock, wmenu, mako, foot, the sway
+# Everything that paints chrome — sway, wmenu, mako, foot, the sway
 # bar and the zsh prompt — reads `theme.colors` from here, as does the console
 # palette the greeter draws with ('modules/system/common.nix' imports this file
 # too), so re-theming the desktop is the one-line `active` change below rather than a sweep through
 # every module. Foot and every font-rendering chrome likewise read `theme.font`.
 #
-# Hex values are stored WITHOUT a leading '#': swaylock and wmenu take bare hex
+# Hex values are stored WITHOUT a leading '#': wmenu takes bare hex
 # on the command line, while sway/mako want '#rrggbb'. Consumers prefix with
 # "#${...}" where they need it.
 #
@@ -182,14 +182,62 @@ let
         selection-foreground = "f2f2f2";
       };
     };
+
+    # gruvbox-material — https://github.com/sainnhe/gruvbox-material
+    # The dark variant with the `hard` background and the default `material`
+    # foreground (both set explicitly in nvim/plugin/40_plugins.lua). Hexes are
+    # the plugin's own palette names: bg0/bg3/bg5, fg0/fg1, grey1/grey2.
+    # Departures from upstream:
+    #  - `muted` is grey2 (a89984), not the comment grey1 (928374): grey1 is too
+    #    dim as text on `surface`, and muted paints unfocused titles.
+    #  - bright0 is grey1 rather than the near-bg bg5, so zsh autosuggestions
+    #    and other "bright black" text stay readable. The other bright slots
+    #    repeat the regular ones, as upstream's terminal colours do.
+    gruvbox-material = {
+      bg = "1d2021";
+      surface = "3c3836";
+      fg = "d4be98";
+      muted = "a89984";
+      blue = "7daea3";
+      gold = "d8a657";
+      red = "ea6962";
+      green = "a9b665";
+
+      terminal = {
+        background = "1d2021";
+        foreground = "d4be98";
+
+        regular0 = "504945";
+        regular1 = "ea6962";
+        regular2 = "a9b665";
+        regular3 = "d8a657";
+        regular4 = "7daea3";
+        regular5 = "d3869b";
+        regular6 = "89b482";
+        regular7 = "d4be98";
+
+        bright0 = "928374";
+        bright1 = "ea6962";
+        bright2 = "a9b665";
+        bright3 = "d8a657";
+        bright4 = "7daea3";
+        bright5 = "d3869b";
+        bright6 = "89b482";
+        bright7 = "ddc7a1";
+
+        cursor = "1d2021 d4be98";
+        selection-background = "3c3836";
+        selection-foreground = "ddc7a1";
+      };
+    };
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
-  # "vague" | "moonfly" | "duskfox" | "oxocarbon"
-  active = "oxocarbon";
+  # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material"
+  active = "gruvbox-material";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
-  # window titles, swaylock and mako. Its package has to be in `home.packages`
+  # window titles and mako. Its package has to be in `home.packages`
   # ('default.nix'), so a swap is this line plus that one. BlexMono is IBM Plex
   # Mono (renamed — Plex's licence reserves the name), Carbon's own typeface,
   # so it pairs with oxocarbon's Carbon greys.

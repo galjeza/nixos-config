@@ -16,7 +16,6 @@ let
   # lenovo-yoga "nvidia" entry).
   sway = osConfig.programs.sway.package;
 
-  swaylock = "${pkgs.swaylock}/bin/swaylock";
   swaymsg = "${sway}/bin/swaymsg";
 
   # Same font and size for window titles and the bar — see 'theme.nix'.
@@ -155,23 +154,14 @@ let
   '';
 in
 {
-  programs.swaylock = {
-    enable = true;
-    settings = {
-      color = c.bg;
-      font = theme.font;
-      font-size = 24;
-      indicator-idle-visible = false;
-      indicator-radius = 100;
-      show-failed-attempts = true;
-    };
-  };
-  # Idle ladder: lock at 5min, screen off at 10min, suspend at 15min — the
-  # last rung only on hosts where resume works (see suspendOnIdle above).
-  # Also lock before any suspend (incl. lid close) and on systemd lock signal;
-  # those stay wired up everywhere so a *manual* suspend still locks first.
+  # No lock screen, on purpose (2026-12-09): the user chose to drop swaylock
+  # along with the login password (greetd autologin in common.nix), so nothing
+  # locks on idle, on suspend or on `loginctl lock-session`.
   #
-  # before-sleep deliberately powers the outputs back *on* after locking. The
+  # Idle ladder: screen off at 10min, suspend at 15min — the last rung only on
+  # hosts where resume works (see suspendOnIdle above).
+  #
+  # before-sleep deliberately powers the outputs back *on* before sleeping. The
   # 10min rung leaves them DPMS-off, and suspending in that state is what makes
   # the machine resume to the kernel framebuffer console instead of the desktop
   # (2026-09-23 11:58): sway leaves the CRTC disabled across the suspend, so on
@@ -179,19 +169,13 @@ in
   # the ACPI/iwlwifi KERN_ERR noise every resume prints — which reads exactly
   # like a boot failure. swayidle's own resumeCommand can't cover this; it only
   # fires on input, ~2.6s after resume. Powering the outputs on before we sleep
-  # means there is no DPMS-off state to recover from. swaylock is already up by
-  # then, so nothing is exposed.
+  # means there is no DPMS-off state to recover from.
   services.swayidle = {
     enable = true;
     events = {
-      before-sleep = ''${swaylock} -f; ${swaymsg} "output * power on"'';
-      lock = "${swaylock} -f";
+      before-sleep = ''${swaymsg} "output * power on"'';
     };
     timeouts = [
-      {
-        timeout = 300;
-        command = "${swaylock} -f";
-      }
       {
         timeout = 600;
         command = ''${swaymsg} "output * power off"'';

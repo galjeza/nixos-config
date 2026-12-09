@@ -198,13 +198,26 @@
   # The --theme names ANSI slots, not hex: tuigreet draws on the Linux console,
   # which can only show its 16-colour palette — set from theme.nix just below.
   # Blue borders and gold keys, as sway's focus colour and split indicator.
-  services.greetd = {
-    enable = true;
-    settings.default_session = {
-      command = "${pkgs.tuigreet}/bin/tuigreet --time --remember --theme 'border=blue;prompt=blue;time=magenta;button=yellow' --cmd ${pkgs.writeShellScript "sway-session" "exec ${pkgs.systemd}/bin/systemd-cat --identifier=sway sway"}";
-      user = "greeter";
+  #
+  # Autologin (2026-12-09, the user's choice, along with dropping the lock
+  # screen in sway.nix): initial_session starts sway as galjeza once per boot
+  # with no prompt. Logging out falls back to default_session, the tuigreet
+  # prompt.
+  services.greetd =
+    let
+      swaySession = pkgs.writeShellScript "sway-session" "exec ${pkgs.systemd}/bin/systemd-cat --identifier=sway sway";
+    in
+    {
+      enable = true;
+      settings.initial_session = {
+        command = "${swaySession}";
+        user = "galjeza";
+      };
+      settings.default_session = {
+        command = "${pkgs.tuigreet}/bin/tuigreet --time --remember --theme 'border=blue;prompt=blue;time=magenta;button=yellow' --cmd ${swaySession}";
+        user = "greeter";
+      };
     };
-  };
 
   # Every virtual console's palette, from theme.nix. Slot 0 is also the console
   # background, so it takes the theme bg rather than the terminal's `regular0`.
@@ -306,6 +319,21 @@
       libxkbfile
     ];
   };
+
+  # Passwordless sudo for wheel (asked for 2026-12-09: the prompt was a
+  # nuisance). The trade-off: anything running as the user gets root without a
+  # prompt — including coding agents started with
+  # --dangerously-skip-permissions, like zellij's "agents" tab. To keep a
+  # prompt for everything except rebuilds, swap this for a
+  # security.sudo.extraRules NOPASSWD entry on nixos-rebuild alone.
+  security.sudo.wheelNeedsPassword = false;
+
+  # Compressed swap in RAM. Neither host has a swap device, so when memory ran
+  # out (an Ollama model plus a build plus a browser) the kernel had nowhere to
+  # go and the machine tended to stall hard before the OOM killer fired. zram
+  # gives it headroom without a disk; the defaults (zstd, up to 50% of RAM) are
+  # fine.
+  zramSwap.enable = true;
 
   # Audio via PipeWire
   security.rtkit.enable = true;

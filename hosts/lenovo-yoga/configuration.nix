@@ -19,6 +19,25 @@
     "w /sys/devices/pci0000:00/0000:00:1f.0/PNP0C09:00/VPC2004:00/conservation_mode - - - - 1"
   ];
 
+  # Low-battery action. Sway (unlike GNOME/Plasma, whose modules turn it on)
+  # gets no UPower, so nothing acted at low charge: on 2026-10-16 a lid-closed
+  # suspend on battery woke at the 10% ACPI alarm, then looped suspend/wake
+  # until the battery died. PowerOff because there is no swap, which the
+  # default HybridSleep and Hibernate both need; Suspend is what looped.
+  services.upower = {
+    enable = true;
+    criticalPowerAction = "PowerOff";
+  };
+  # The unit is only D-Bus-activated (no WantedBy), so the critical action
+  # would depend on some client happening to query UPower. Start it at boot.
+  systemd.services.upower.wantedBy = [ "multi-user.target" ];
+
+  # Power profiles (balanced / power-saver / performance), switched with
+  # `powerprofilesctl set <profile>`. The same daemon GNOME and Plasma use;
+  # without it the laptop had no power management at all. It leaves the
+  # charge cap above alone. Don't add TLP alongside it: the two conflict.
+  services.power-profiles-daemon.enable = true;
+
   # ── Graphics: Intel iGPU; the RTX 4070 only in the "nvidia" boot entry ─────
   # The proprietary driver hard-froze this machine ten times between
   # 2026-08-26 and 2026-10-21, mostly while idle on the lock screen. The
@@ -390,8 +409,9 @@
   # 'modules/home/default.nix').
   #
   # The lid switch needs no config: logind's defaults already are "suspend on
-  # close, ignore while docked" (an external monitor counts as docked), and
-  # swayidle's before-sleep hook locks first.
+  # close, ignore while docked" (an external monitor counts as docked). There
+  # is no lock screen (see 'modules/home/sway.nix'): swayidle's before-sleep
+  # hook only powers the outputs back on, so the lid opens to the desktop.
   hardware.bluetooth = {
     enable = true;
     settings.General.Experimental = true; # battery % reporting for some devices

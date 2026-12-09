@@ -14,11 +14,12 @@ let
   # Each theme is a KDL file in 'zellij-themes/', named after the 'theme.nix'
   # palette it goes with. vague + moonfly are upstream verbatim — per-widget
   # emphasis colours that don't derive from a 7-colour palette — so only the
-  # *name* comes from 'theme.nix'. duskfox and oxocarbon have no upstream file
-  # in this format; their header comments say how they were derived. Only the
-  # active one is installed (as ~/.config/zellij/themes/<name>.kdl), so
-  # switching the global theme to a palette with no file here fails the build
-  # instead of silently falling back to zellij's default colours.
+  # *name* comes from 'theme.nix'. duskfox, oxocarbon and gruvbox-material
+  # have no upstream file in this format; their header comments say how they
+  # were derived. Only the active one is installed (as
+  # ~/.config/zellij/themes/<name>.kdl), so switching the global theme to a
+  # palette with no file here fails the build instead of silently falling back
+  # to zellij's default colours.
   activeTheme = theme.name;
 in
 {

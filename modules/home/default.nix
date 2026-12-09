@@ -48,7 +48,7 @@
 
   home.file.".wallpaper.jpg".source = ../../assets/wallpapers/grad.jpg;
 
-  # Notification colours — from 'theme.nix', same palette as sway/swaylock.
+  # Notification colours — from 'theme.nix', same palette as sway.
   services.mako = {
     enable = true;
     settings = {
@@ -126,6 +126,7 @@
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed
+    mullvad-browser # Tor Browser's anti-fingerprinting minus Tor — use behind the VPN
     loupe # gnome image viewer — opens svg, png, jpg, etc.
     libreoffice # office suite — open/view/edit docx (with images), odt, xlsx, etc.
     opencode
