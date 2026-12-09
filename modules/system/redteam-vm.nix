@@ -570,6 +570,7 @@ in
     };
     script = ''
       set -u
+      login_problem=""
       # Wait for the daemon's management socket.
       for _ in $(seq 1 30); do mullvad status >/dev/null 2>&1 && break; sleep 1; done
 
@@ -595,10 +596,10 @@ in
           if mullvad account login "$(tr -dc '0-9' < /run/ops-secrets/mullvad-account)"; then
             mullvad connect || true
           else
-            echo "mullvad-setup: login FAILED — wrong number, or the account is at its 5-device limit (revoke a stale device). Lockdown stays ON, so egress is still blocked." >&2
+            login_problem="login FAILED — wrong number, or the account is at its 5-device limit (revoke a stale device)"
           fi
         else
-          echo "mullvad-setup: /run/ops-secrets/mullvad-account missing — not logged in (lockdown stays ON)" >&2
+          login_problem="/run/ops-secrets/mullvad-account missing (host: ~/.config/redteam/secrets/mullvad-account)"
         fi
       fi
 
@@ -627,6 +628,16 @@ in
       mullvad relay set location "$exit_cc" || true
 
       mullvad connect || true
+
+      # Fail the unit LAST, never early: everything above (lockdown first of
+      # all) must run even when the login can't. A failed unit shows in
+      # `systemctl --failed` and trips the login warning in interactiveShellInit
+      # below; the dependents only `want` this unit, so they still start (and
+      # stay fail-closed with no tunnel). Lockdown is on either way.
+      if [ -n "$login_problem" ]; then
+        echo "mullvad-setup: not logged in: $login_problem. Lockdown stays ON, so all egress is blocked." >&2
+        exit 1
+      fi
     '';
   };
 
@@ -934,6 +945,13 @@ in
   # patch on PYTHONPATH, and — unique to the VM — a fail-closed `opcheck` gate so
   # a scan never launches unless egress is confirmed on the Mullvad tunnel.
   environment.interactiveShellInit = ''
+    # Say so at login when mullvad-setup failed (no account login): otherwise
+    # the box just looks broken, with every connection blocked by the lockdown.
+    if systemctl is-failed --quiet mullvad-setup.service; then
+      echo "WARNING: Mullvad is NOT logged in, so the killswitch is blocking ALL traffic." >&2
+      journalctl -b -u mullvad-setup.service -o cat --no-pager 2>/dev/null | grep 'not logged in:' | tail -1 >&2
+      echo "         Fix the number on the host, then: sudo systemctl restart mullvad-setup" >&2
+    fi
     export PATH="$HOME/.local/bin:$PATH" # uv tool install lands here
     # Provider keys (ZAI_API_KEY / OPENCODE_API_KEY) + any other strix env come
     # from the host secrets mount, so the strix() child inherits them exactly
