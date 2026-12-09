@@ -24,8 +24,8 @@ Strix passes none. Over the longer wall-clock budget the probe simply keeps
 trying until the brief startup contention clears.
 
 This file is kept in the nixos-config repo and auto-imported as ``sitecustomize``
-via PYTHONPATH from the ``strix()`` wrapper (in ``modules/home/strix.nix`` on the
-laptop, and baked into ``modules/system/redteam-vm.nix`` in the VM), so a
+via PYTHONPATH from the ``strix()`` wrapper baked into
+``modules/system/redteam-vm.nix`` (Strix runs only in that VM), so a
 ``uv tool upgrade strix-agent`` (which rewrites site-packages) cannot wipe it.
 Tune with STRIX_CAIDO_READY_RETRIES / _INTERVAL_MS / _TIMEOUT_MS; set
 STRIX_DEBUG=1 to print a one-line confirmation to stderr.

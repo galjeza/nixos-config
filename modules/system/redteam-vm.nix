@@ -836,7 +836,7 @@ in
   };
 
   # Reuse the exact Caido-readiness patch from the home setup (single source).
-  environment.etc."strix/pythonpath/sitecustomize.py".source = ../home/strix-caido-readiness.py;
+  environment.etc."strix/pythonpath/sitecustomize.py".source = ./strix-caido-readiness.py;
 
   # ── Strix rotation Skill ────────────────────────────────────────────────────
   # Teaches the agent that a rotating-exit SOCKS proxy exists and WHEN to use it
@@ -927,7 +927,7 @@ in
     "L+ /home/operator/.config/opencode/opencode.json - - - - ${opencodeConfig}"
   ];
 
-  # The `strix` wrapper — a bash port of modules/home/strix.nix: the same
+  # The `strix` wrapper (Strix runs only in this VM; the host has none): a
   # provider selector (STRIX_PROVIDER, default opencode/DeepSeek; STRIX_ACCOUNT
   # a|b for the pooled OpenCode subs; STRIX_MODEL for z.ai), a throwaway per-run
   # config copy (keeps the shared key pristine), the Caido

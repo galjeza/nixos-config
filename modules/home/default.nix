@@ -16,7 +16,6 @@
     ./meld.nix
     ./neovim.nix
     ./rust.nix
-    ./strix.nix
     ./sway.nix
     ./tetrio.nix
     ./theme.nix

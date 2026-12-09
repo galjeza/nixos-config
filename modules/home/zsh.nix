@@ -38,6 +38,27 @@ let
   # Boot headless and fully detached (setsid), console -> ~/ops/vm.log, so the
   # terminal is free and QEMU survives this shell. Then wait for guest sshd.
   # zsh has no /dev/tcp, so the port probe runs in bash (always present on NixOS).
+  # Refuse to build/boot the VM without a usable Mullvad account number. The VM
+  # would boot anyway, but its mullvad-setup only logs the problem to the
+  # guest journal and the lockdown keeps egress shut, so you'd land in a box
+  # where nothing connects and no visible reason why. Mullvad account numbers
+  # are 16 digits; the guest strips non-digits the same way (redteam-vm.nix).
+  vmPreflight = pkgs.writeShellScript "vm-preflight" ''
+    f="$HOME/.config/redteam/secrets/mullvad-account"
+    if [ ! -r "$f" ]; then
+      echo "vm: no Mullvad account number at $f" >&2
+      echo "    The VM can't connect without it (its killswitch blocks all traffic), so it was not started." >&2
+      echo "    Fix:  mkdir -p ~/.config/redteam/secrets && echo <16-digit number> > $f && chmod 600 $f" >&2
+      echo "    (the number is in the Mullvad app, or: mullvad account get)" >&2
+      exit 1
+    fi
+    n=$(tr -dc '0-9' < "$f")
+    if [ "''${#n}" -ne 16 ]; then
+      echo "vm: $f doesn't hold a Mullvad account number (expected 16 digits, found ''${#n}), so the VM was not started." >&2
+      echo "    Check it against the Mullvad app, or: mullvad account get" >&2
+      exit 1
+    fi
+  '';
   vmUp = "( cd ${opsDir} && setsid ./result/bin/run-ops-vm </dev/null >${opsDir}/vm.log 2>&1 & ) && echo 'ops VM booting (log: ${opsDir}/vm.log)…' && bash -c 'for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && exec 3>&- && exit 0; sleep 1; done; exit 1'";
 in
 {
@@ -131,8 +152,9 @@ in
       #   vm-stop   power it off (graceful, with a hard-kill fallback).
       #   vm-reset  wipe the overlay for a pristine box next boot.
       # Needs ~/.config/redteam/secrets set up first (mullvad-account + env) —
-      # see the header of redteam-vm.nix.
-      vm = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
+      # see the header of redteam-vm.nix. `vm` refuses to start without a valid
+      # mullvad-account (vmPreflight above).
+      vm = "${vmPreflight} && ( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
       vm-build = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} )";
       vm-ssh = sshVm;
       vm-stop = "${sshVm} 'sudo poweroff' 2>/dev/null; sleep 1; pkill -f ops.qcow2 2>/dev/null; echo 'ops VM stopped'";
