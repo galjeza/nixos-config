@@ -115,6 +115,7 @@
     # runs `aws ssm start-session`, which needs the session-manager-plugin.
     awscli2
     ssm-session-manager-plugin
+    cryptsetup # encrypted ops vault for the attack VM (ops-* aliases, zsh.nix)
     grim
     slurp
     wl-clipboard

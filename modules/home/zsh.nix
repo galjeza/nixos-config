@@ -23,7 +23,10 @@ let
   nixosRebuildSpec = action: "sudo nixos-rebuild ${action} ${bootedSpecFlag} --flake ${flakeDir}";
 
   # Red-team attack VM (modules/system/redteam-vm.nix). build-vm needs NO sudo,
-  # and its writable overlay (ops.qcow2) + `result` symlink live in ~/ops.
+  # and its writable overlay (ops.qcow2) + `result` symlink + console log live in
+  # ~/ops — which is a LUKS2 vault (ops-init/ops-open below), so the VM never
+  # writes to the host's plaintext ext4 and an engagement is wiped by destroying
+  # the key (ops-wipe), not by an unlink that leaves recoverable blocks.
   opsDir = "$HOME/ops";
   buildVm = "nixos-rebuild build-vm --flake ${flakeDir}#redteam-vm";
 
@@ -76,6 +79,106 @@ let
   # clipAddr/clipPort in redteam-vm.nix.
   vmClipNetOpts = "guestfwd=tcp:10.0.2.102:7777-cmd:${vmClipHost}";
   vmUp = "( cd ${opsDir} && QEMU_NET_OPTS=${vmClipNetOpts} setsid ./result/bin/run-ops-vm </dev/null >${opsDir}/vm.log 2>&1 & ) && echo 'ops VM booting (log: ${opsDir}/vm.log)…' && bash -c 'for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && exec 3>&- && exit 0; sleep 1; done; exit 1'";
+
+  # ── Encrypted ops vault ─────────────────────────────────────────────────────
+  # ~/ops lives on a sparse LUKS2 container (~/ops.img), so everything the attack
+  # VM persists — the ops.qcow2 overlay, /loot-equivalent findings (there is no
+  # host share any more), the console log — is encrypted at rest and NEVER
+  # touches the host's plaintext ext4. Wiping an engagement is `ops-wipe`, which
+  # erases the LUKS keyslots (master key gone ⇒ data cryptographically
+  # unrecoverable, instantly, regardless of SSD wear-levelling) and removes the
+  # image — unlike `rm`, which only unlinks and leaves recoverable blocks.
+  # The image is sparse (truncate, not fallocate), so like the qcow2 it only
+  # costs host disk as it fills. Needs passwordless sudo (common.nix) for
+  # cryptsetup/mount; the passphrase is prompted and never stored.
+  # `vm`/`vm-build` call the `ensure` subcommand automatically, so the common
+  # path needs no manual step: first `vm` creates the vault (asks you to set a
+  # passphrase), later `vm`s after a host reboot just ask to unlock it. The
+  # explicit aliases stay for control:
+  #   ops-init    create + format + open + mount the vault (what `ensure` auto-runs)
+  #   ops-open    open + mount an existing vault (what `ensure` auto-runs if locked)
+  #   ops-close   unmount + lock (VM must be stopped first)
+  #   ops-wipe    destroy the key + image — unrecoverable (this is the "delete")
+  #   ops-status  show image size / open / mounted state
+  opsVault = pkgs.writeShellScript "ops-vault" ''
+    set -euo pipefail
+    img="$HOME/ops.img"
+    mnt="${opsDir}"
+    map="ops"
+    size="''${OPS_VAULT_SIZE:-55G}"
+    cs=${pkgs.cryptsetup}/bin/cryptsetup
+    is_mounted() { ${pkgs.util-linux}/bin/mountpoint -q "$mnt"; }
+    is_open() { [ -e "/dev/mapper/$map" ]; }
+    case "''${1:-}" in
+      init)
+        [ -e "$img" ] && { echo "ops-vault: $img already exists — ops-open it, or ops-wipe to destroy it first." >&2; exit 1; }
+        is_mounted && { echo "ops-vault: $mnt is already a mountpoint." >&2; exit 1; }
+        if [ -d "$mnt" ] && [ -n "$(${pkgs.coreutils}/bin/ls -A "$mnt" 2>/dev/null)" ]; then
+          echo "ops-vault: $mnt exists and is not empty — move it aside first (the vault mounts over an empty dir)." >&2; exit 1
+        fi
+        ${pkgs.coreutils}/bin/truncate -s "$size" "$img"
+        chmod 600 "$img"
+        echo "ops-vault: formatting $img — choose a strong passphrase (it is the ONLY way to open the vault)."
+        sudo "$cs" luksFormat --type luks2 "$img"
+        sudo "$cs" open "$img" "$map"
+        sudo ${pkgs.e2fsprogs}/bin/mkfs.ext4 -q "/dev/mapper/$map"
+        ${pkgs.coreutils}/bin/mkdir -p "$mnt"
+        sudo ${pkgs.util-linux}/bin/mount "/dev/mapper/$map" "$mnt"
+        sudo ${pkgs.coreutils}/bin/chown "$(id -un):$(id -gn)" "$mnt"
+        echo "ops-vault: ready at $mnt — now run \`vm\`."
+        ;;
+      open)
+        [ -e "$img" ] || { echo "ops-vault: no vault at $img — run ops-init first." >&2; exit 1; }
+        is_mounted && { echo "ops-vault: already open at $mnt."; exit 0; }
+        is_open || sudo "$cs" open "$img" "$map"
+        ${pkgs.coreutils}/bin/mkdir -p "$mnt"
+        sudo ${pkgs.util-linux}/bin/mount "/dev/mapper/$map" "$mnt"
+        echo "ops-vault: opened at $mnt."
+        ;;
+      close)
+        if is_mounted; then
+          sudo ${pkgs.util-linux}/bin/umount "$mnt" || { echo "ops-vault: $mnt is busy — stop the VM first (vm-stop)." >&2; exit 1; }
+        fi
+        is_open && sudo "$cs" close "$map" || true
+        echo "ops-vault: closed."
+        ;;
+      wipe)
+        [ -e "$img" ] || { echo "ops-vault: no vault at $img — nothing to wipe."; exit 0; }
+        echo "This DESTROYS the ops vault's key: every byte the VM wrote becomes permanently unrecoverable."
+        printf 'Type WIPE to confirm: '
+        read -r ans
+        [ "$ans" = "WIPE" ] || { echo "aborted."; exit 1; }
+        if is_mounted; then
+          sudo ${pkgs.util-linux}/bin/umount "$mnt" || { echo "ops-vault: $mnt is busy — stop the VM first (vm-stop)." >&2; exit 1; }
+        fi
+        is_open && sudo "$cs" close "$map" || true
+        sudo "$cs" luksErase --batch-mode "$img"
+        rm -f "$img"
+        echo "ops-vault: key erased + image removed — the engagement's data is gone."
+        ;;
+      status)
+        if [ -e "$img" ]; then echo "image:   $img ($(${pkgs.coreutils}/bin/du -h "$img" | ${pkgs.coreutils}/bin/cut -f1) on disk)"; else echo "image:   none (run ops-init)"; fi
+        is_open && echo "mapping: open (/dev/mapper/$map)" || echo "mapping: closed"
+        if is_mounted; then echo "mount:   mounted at $mnt"; ${pkgs.coreutils}/bin/df -h "$mnt" | ${pkgs.coreutils}/bin/tail -1; else echo "mount:   not mounted"; fi
+        ;;
+      ensure)
+        # Called by `vm`/`vm-build`: make the vault ready, interactively if
+        # needed (cryptsetup prompts on this tty), so the VM never writes to the
+        # host's plaintext disk. No vault yet ⇒ create one; locked ⇒ open it;
+        # already mounted ⇒ nothing to do.
+        if [ ! -e "$img" ]; then
+          echo "ops-vault: no vault yet — creating one now (you'll set a passphrase)."
+          exec "$0" init
+        elif ! is_mounted; then
+          echo "ops-vault: vault is locked — opening it."
+          exec "$0" open
+        fi
+        ;;
+      *)
+        echo "usage: ops-vault {init|open|close|wipe|status}" >&2; exit 1
+        ;;
+    esac
+  '';
 in
 {
   programs.zsh = {
@@ -166,15 +269,29 @@ in
       #   vm-ssh    reconnect to the running box (X11 forwarded — `firefox &`
       #             pops a GUI browser that renders here but runs in the VM).
       #   vm-stop   power it off (graceful, with a hard-kill fallback).
-      #   vm-reset  wipe the overlay for a pristine box next boot.
-      # Needs ~/.config/redteam/secrets set up first (mullvad-account + env) —
-      # see the header of redteam-vm.nix. `vm` refuses to start without a valid
-      # mullvad-account (vmPreflight above).
-      vm = "${vmPreflight} && ( mkdir -p ${opsDir} && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
-      vm-build = "( mkdir -p ${opsDir} && cd ${opsDir} && ${buildVm} )";
+      #   vm-reset  wipe the overlay for a pristine box next boot (stays in the
+      #             same vault; to destroy the whole engagement use ops-wipe).
+      # `vm`/`vm-build` first run `ops-vault ensure`, which auto-creates the LUKS
+      # vault the first time (prompts a passphrase) or opens it if it's locked
+      # (prompts the passphrase), so ~/ops is always an encrypted mount before the
+      # VM writes anything — no manual ops-init/ops-open needed for the common
+      # path. Also needs ~/.config/redteam/secrets (mullvad-account + env) — see
+      # the header of redteam-vm.nix; `vm` refuses without a valid mullvad-account
+      # (vmPreflight above). The ops-* aliases below stay for explicit control.
+      vm = "${opsVault} ensure && ${vmPreflight} && ( cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
+      vm-build = "${opsVault} ensure && ( cd ${opsDir} && ${buildVm} )";
       vm-ssh = sshVm;
       vm-stop = "${sshVm} 'sudo poweroff' 2>/dev/null; sleep 1; pkill -f ops.qcow2 2>/dev/null; echo 'ops VM stopped'";
-      vm-reset = "rm -f ${opsDir}/ops.qcow2 && echo 'wiped ops.qcow2 — next run is a fresh box'";
+      vm-reset = "rm -f ${opsDir}/ops.qcow2 ${opsDir}/vm.log && echo 'wiped ops.qcow2 + vm.log — next run is a fresh box (vault kept; ops-wipe destroys it)'";
+
+      # Encrypted ops vault for the attack VM (opsVault above). ops-wipe is the
+      # real "delete the VM" — it destroys the LUKS key, so the data is gone and
+      # unrecoverable, not merely unlinked.
+      ops-init = "${opsVault} init";
+      ops-open = "${opsVault} open";
+      ops-close = "${opsVault} close";
+      ops-wipe = "${opsVault} wipe";
+      ops-status = "${opsVault} status";
 
       playwright-shell = "nix shell github:pietdevries94/playwright-web-flake#playwright-test";
 
