@@ -19,9 +19,10 @@
 #     old hand-rolled killswitch; everything else is now the daemon's job.)
 #   - NO IPv6 anywhere, so a v4-only leak path can't be bypassed over v6
 #     (the classic VPN leak). Mullvad blocks v6 too — belt and suspenders.
-#   - Loot/engagement data lives on a host-side *encrypted* directory shared into
-#     the guest at /loot — never on the VM's disposable disk, and destroyable by
-#     wiping that one host directory per the engagement's data-handling clause.
+#   - Loot/engagement data stays INSIDE the disposable disk (ops.qcow2): there
+#     are no writable host shares, so nothing the VM produces touches the host
+#     filesystem. Pull findings off over the tunnel/scp; `vm-reset` (delete the
+#     overlay) takes all of it with the box.
 #   - Secrets (the Mullvad account number, the Strix/OpenCode key) are NOT in
 #     this repo. They're read at runtime from a host directory shared read-only
 #     into the guest, so you swap identities per operation and the repo carries
@@ -45,13 +46,13 @@
 # RESET to a clean box:  rm -f ops.qcow2   (the writable overlay in your cwd)
 #
 # HOST-SIDE PREREQUISITES (create once; keep on an encrypted volume):
-#   mkdir -p ~/.config/redteam/secrets ~/ops/current
+#   mkdir -p ~/.config/redteam/secrets
 #   # drop your Mullvad ACCOUNT NUMBER (one line, digits only) into the secrets dir:
 #   #   ~/.config/redteam/secrets/mullvad-account
 #   # Strix -> OpenCode, mirrored from the laptop so the agent works out of the box:
 #   #   ~/.config/redteam/secrets/strix-cli-config.json  (copy of ~/.strix/cli-config.json)
 #   #   ~/.config/redteam/secrets/env   (one line: export OPENCODE_API_KEY=...)
-#   # ~/ops/current is your per-engagement loot dir (rotate/encrypt/shred it).
+#   # There is no host loot share: findings live in the VM and leave over the tunnel.
 # NOTE on device slots: Mullvad registers a new device on each `account login`.
 # The setup service only logs in when not already logged in, so reboots within an
 # engagement are free; a `vm-reset` wipes daemon state and logs in afresh,
@@ -505,29 +506,21 @@ in
   # The root overlay (ops.qcow2 in your cwd) is the disposable unit: delete it to
   # reset the whole box. /home persists on that overlay so a `uv tool install
   # strix-agent` and your editor state survive reboots *within* an engagement;
-  # loot still belongs in /loot (the encrypted host share). /tmp stays in RAM.
+  # loot lives on this overlay too (no host share any more), so deleting the
+  # overlay takes everything with it. /tmp stays in RAM.
   boot.tmp.useTmpfs = true;
 
-  # ── Shared host dirs (secrets in, loot out) ─────────────────────────────────
-  # 9p shares: the Mullvad account number + Strix key stay on the HOST (never in
-  # the Nix store or the image); loot lands in a host dir you keep encrypted and
-  # shred after the op.
+  # ── Shared host dir (secrets in only) ───────────────────────────────────────
+  # 9p share: the Mullvad account number + Strix key stay on the HOST (never in
+  # the Nix store or the image), read-only into the guest. There are deliberately
+  # NO writable shares out: nothing the VM produces is written to the host, so
+  # loot/tooling/editor state live only inside the disposable ops.qcow2 overlay
+  # and are gone the instant it is deleted (`vm-reset`). Get findings off the box
+  # over the tunnel or scp; do NOT re-add a host share without meaning to.
   virtualisation.sharedDirectories = {
     secrets = {
       source = "/home/galjeza/.config/redteam/secrets";
       target = "/run/ops-secrets";
-    };
-    loot = {
-      source = "/home/galjeza/ops/current";
-      target = "/loot";
-      writable = true; # the VM writes findings here (default is read-only!)
-    };
-    # Your own scripts/tooling: edit on the host in ~/ops/tools OR in the VM at
-    # /tools — writable both ways, live-synced. Egresses via the tunnel.
-    tools = {
-      source = "/home/galjeza/ops/tools";
-      target = "/tools";
-      writable = true;
     };
   };
 

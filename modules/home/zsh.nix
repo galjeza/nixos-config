@@ -170,8 +170,8 @@ in
       # Needs ~/.config/redteam/secrets set up first (mullvad-account + env) —
       # see the header of redteam-vm.nix. `vm` refuses to start without a valid
       # mullvad-account (vmPreflight above).
-      vm = "${vmPreflight} && ( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
-      vm-build = "( mkdir -p ${opsDir}/tools && cd ${opsDir} && ${buildVm} )";
+      vm = "${vmPreflight} && ( mkdir -p ${opsDir} && cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
+      vm-build = "( mkdir -p ${opsDir} && cd ${opsDir} && ${buildVm} )";
       vm-ssh = sshVm;
       vm-stop = "${sshVm} 'sudo poweroff' 2>/dev/null; sleep 1; pkill -f ops.qcow2 2>/dev/null; echo 'ops VM stopped'";
       vm-reset = "rm -f ${opsDir}/ops.qcow2 && echo 'wiped ops.qcow2 — next run is a fresh box'";
