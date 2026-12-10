@@ -230,18 +230,60 @@ let
         selection-foreground = "ddc7a1";
       };
     };
+    # kanagawa (wave) — https://github.com/rebelot/kanagawa.nvim
+    # Hexes are the plugin's palette names: sumiInk3 (bg), sumiInk5, fujiWhite,
+    # springViolet1, crystalBlue, carpYellow, waveRed, springGreen. The ANSI
+    # slots are kanagawa.nvim's own wave terminal colours (black = sumiInk0),
+    # selection is waveBlue2 under oldWhite. One departure: `muted` is
+    # springViolet1 (938aa9), not the comment grey fujiGray (727169), which is
+    # too dim as text on `surface`, and muted paints unfocused titles.
+    kanagawa = {
+      bg = "1f1f28";
+      surface = "363646";
+      fg = "dcd7ba";
+      muted = "938aa9";
+      blue = "7e9cd8";
+      gold = "e6c384";
+      red = "e46876";
+      green = "98bb6c";
+
+      terminal = {
+        background = "1f1f28";
+        foreground = "dcd7ba";
+
+        regular0 = "16161d";
+        regular1 = "c34043";
+        regular2 = "76946a";
+        regular3 = "c0a36e";
+        regular4 = "7e9cd8";
+        regular5 = "957fb8";
+        regular6 = "6a9589";
+        regular7 = "c8c093";
+
+        bright0 = "727169";
+        bright1 = "e82424";
+        bright2 = "98bb6c";
+        bright3 = "e6c384";
+        bright4 = "7fb4ca";
+        bright5 = "938aa9";
+        bright6 = "7aa89f";
+        bright7 = "dcd7ba";
+
+        cursor = "1f1f28 c8c093";
+        selection-background = "2d4f67";
+        selection-foreground = "c8c093";
+      };
+    };
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
-  # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material"
-  active = "gruvbox-material";
+  # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material" | "kanagawa"
+  active = "kanagawa";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
   # window titles and mako. Its package has to be in `home.packages`
-  # ('default.nix'), so a swap is this line plus that one. BlexMono is IBM Plex
-  # Mono (renamed — Plex's licence reserves the name), Carbon's own typeface,
-  # so it pairs with oxocarbon's Carbon greys.
-  font = "BlexMono Nerd Font Mono";
+  # ('default.nix'), so a swap is this line plus that one.
+  font = "JetBrainsMono Nerd Font Mono";
 in
 {
   # Exposed to every other home-manager module, and to the system modules, as

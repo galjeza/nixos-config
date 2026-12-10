@@ -315,6 +315,7 @@ now(function()
 		"https://github.com/EdenEast/nightfox.nvim",
 		"https://github.com/nyoom-engineering/oxocarbon.nvim",
 		"https://github.com/sainnhe/gruvbox-material",
+		"https://github.com/rebelot/kanagawa.nvim",
 	})
 
 	-- One per palette in 'modules/home/theme.nix' (nightfox carries duskfox).
@@ -324,9 +325,10 @@ now(function()
 	-- Oxocarbon and gruvbox-material pick their dark or light palette from
 	-- 'background', so set it first. gruvbox-material's variant is read from
 	-- these globals when the scheme loads: hard background with the material
-	-- foreground, to match 'theme.nix'.
+	-- foreground, to match 'theme.nix'. Kanagawa names its variant in the
+	-- scheme: `kanagawa-wave` (the 'theme.nix' palette), `-dragon`, `-lotus`.
 	vim.o.background = "dark"
 	vim.g.gruvbox_material_background = "hard"
 	vim.g.gruvbox_material_foreground = "material"
-	vim.cmd("colorscheme gruvbox-material")
+	vim.cmd("colorscheme kanagawa-wave")
 end)

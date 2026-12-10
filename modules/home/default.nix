@@ -121,7 +121,7 @@
     pavucontrol
     # The family named by the `font` line in 'theme.nix'. A different one
     # there needs its package here.
-    nerd-fonts.blex-mono
+    nerd-fonts.jetbrains-mono
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed

@@ -12,7 +12,8 @@ let
   # length.
   #
   # Each theme is a KDL file in 'zellij-themes/', named after the 'theme.nix'
-  # palette it goes with. vague + moonfly are upstream verbatim — per-widget
+  # palette it goes with. vague + moonfly are upstream verbatim, and kanagawa
+  # is zellij's built-in one with the bar background matched — per-widget
   # emphasis colours that don't derive from a 7-colour palette — so only the
   # *name* comes from 'theme.nix'. duskfox, oxocarbon and gruvbox-material
   # have no upstream file in this format; their header comments say how they

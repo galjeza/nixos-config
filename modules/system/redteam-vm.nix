@@ -412,6 +412,38 @@ let
     '';
   };
 
+  # ── Clipboard shared with the host ──────────────────────────────────────────
+  # A QEMU guestfwd, like the Ollama ones below, but set by the host's `vm`
+  # alias (QEMU_NET_OPTS, 'modules/home/zsh.nix'): every connection to
+  # 10.0.2.102:7777 runs the host's `vm-clip-host` with the socket as its
+  # stdin/stdout, which hands the first line ("copy"/"paste") to wl-copy or
+  # wl-paste. So it works from any shell, zellij or nvim in here, whatever ssh
+  # session it was started from. The address is private, so the killswitch's
+  # `lan set allow` lets it through (as for Ollama), and the forward chain keeps
+  # Docker/Strix containers off it.
+  #
+  # Not done over the `ssh -Y` X11 forward: sway starts XWayland lazily and only
+  # syncs its clipboard with Wayland's while an X window has focus, and a
+  # windowless xclip in here never has it — it was tried, neither direction
+  # synced.
+  #
+  # Exposure: any process in the VM (not its containers) can read and set the
+  # host clipboard while the VM runs. Copy nothing secret on the host while
+  # something untrusted runs in here.
+  clipAddr = "10.0.2.102"; # must match vmClipNetOpts in modules/home/zsh.nix
+  clipPort = 7777;
+  clipcopy = pkgs.writeShellApplication {
+    name = "clipcopy";
+    runtimeInputs = [ pkgs.socat ];
+    text = "{ echo copy; cat; } | socat -u - TCP:${clipAddr}:${toString clipPort}";
+  };
+  clippaste = pkgs.writeShellApplication {
+    name = "clippaste";
+    runtimeInputs = [ pkgs.socat ];
+    # -t: how long to wait for the reply once our side has sent "paste".
+    text = "echo paste | socat -t 10 - TCP:${clipAddr}:${toString clipPort}";
+  };
+
   # One glider instance per sticky port: a single-relay (stable-IP) SOCKS server
   # reading /run/vpn-pool/sticky-<port>.conf (written by vpn-sticky-gen).
   mkStickyService = port: {
@@ -733,9 +765,29 @@ in
     # (shared settings baked into the wrapper; see ../llm-clients.nix).
     openssh
     xauth # X11 forwarding cookie handling for `ssh -Y` (the browser)
+    clipcopy # `… | clipcopy` — onto the host clipboard (see its definition)
+    clippaste # `clippaste` — the host clipboard to stdout
   ];
 
   environment.shellAliases.vpnrelay = "vpn-relay";
+
+  # nvim's `+`/`*` registers ('unnamedplus' in the shared config) and zellij's
+  # copy-on-select use the host clipboard bridge (clipcopy above). The nvim part
+  # is a system-wide sysinit, so the shared nvim/ config stays VM-agnostic.
+  # Zellij has no system config dir, so ZELLIJ_CONFIG_FILE points at this one —
+  # which also means a ~/.config/zellij/config.kdl in here would be ignored.
+  environment.etc."xdg/nvim/sysinit.vim".text = ''
+    let g:clipboard = {
+          \ 'name': 'host (clipcopy/clippaste)',
+          \ 'copy': {'+': 'clipcopy', '*': 'clipcopy'},
+          \ 'paste': {'+': 'clippaste', '*': 'clippaste'},
+          \ 'cache_enabled': 0,
+          \ }
+  '';
+  environment.etc."zellij/config.kdl".text = ''
+    copy_command "clipcopy"
+  '';
+  environment.variables.ZELLIJ_CONFIG_FILE = "/etc/zellij/config.kdl";
 
   # ── Strix (AI pentest agent) ─────────────────────────────────────────────────
   # Not in nixpkgs. It is installed AUTOMATICALLY on first boot by the
@@ -994,6 +1046,18 @@ in
 
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
+      # Strix leaves every finished run's sandbox container behind (Exited), with
+      # its writable layer — 31 of them filled the 50 GiB root disk and SQLite
+      # died with "disk I/O error". Remove the stopped ones before each run.
+      # Matched by image NAME, any tag (`--filter ancestor=` without a tag only
+      # matches :latest); only exited/dead, so a concurrent scan's sandbox
+      # (running, or still "created") is never touched. Reports are in
+      # ~/strix_runs, not the container, so nothing of value goes with it.
+      local stale
+      stale=$(docker ps -a --filter status=exited --filter status=dead \
+                --format '{{.ID}} {{.Image}}' 2>/dev/null \
+              | awk '$2 ~ /^ghcr\.io\/usestrix\/strix-sandbox(:|$)/ {print $1}')
+      [ -n "$stale" ] && docker rm $stale >/dev/null
       # Force-load the IP-rotation skill into the root agent (Strix won't auto-load
       # custom skills). Skip if you pass your own --skills — then add
       # operator/ip_rotation to your list yourself. Coexists with --instruction*.

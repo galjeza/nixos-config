@@ -59,7 +59,23 @@ let
       exit 1
     fi
   '';
-  vmUp = "( cd ${opsDir} && setsid ./result/bin/run-ops-vm </dev/null >${opsDir}/vm.log 2>&1 & ) && echo 'ops VM booting (log: ${opsDir}/vm.log)…' && bash -c 'for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && exec 3>&- && exit 0; sleep 1; done; exit 1'";
+  # Host end of the VM's clipboard bridge (clipcopy/clippaste in redteam-vm.nix):
+  # QEMU runs this per connection to 10.0.2.102:7777 in the guest, with the
+  # socket as stdin/stdout. It inherits the `vm` shell's Wayland environment;
+  # the defaults cover a launch from somewhere without it.
+  vmClipHost = pkgs.writeShellScript "vm-clip-host" ''
+    export XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    export WAYLAND_DISPLAY="''${WAYLAND_DISPLAY:-wayland-1}"
+    read -r op
+    case "$op" in
+      copy) exec ${pkgs.wl-clipboard}/bin/wl-copy --type text/plain >/dev/null 2>&1 ;;
+      paste) exec ${pkgs.wl-clipboard}/bin/wl-paste --no-newline --type text 2>/dev/null ;;
+    esac
+  '';
+  # Appended to the VM's -netdev by its launcher; the address must match
+  # clipAddr/clipPort in redteam-vm.nix.
+  vmClipNetOpts = "guestfwd=tcp:10.0.2.102:7777-cmd:${vmClipHost}";
+  vmUp = "( cd ${opsDir} && QEMU_NET_OPTS=${vmClipNetOpts} setsid ./result/bin/run-ops-vm </dev/null >${opsDir}/vm.log 2>&1 & ) && echo 'ops VM booting (log: ${opsDir}/vm.log)…' && bash -c 'for i in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null && exec 3>&- && exit 0; sleep 1; done; exit 1'";
 in
 {
   programs.zsh = {
