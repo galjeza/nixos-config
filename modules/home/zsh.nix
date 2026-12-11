@@ -212,7 +212,12 @@ in
 {
   programs.zsh = {
     enable = true;
-    autosuggestion.enable = true;
+    autosuggestion = {
+      enable = true;
+      # Not the default colour 8: canonical Solarized puts the background in
+      # bright black, which would make suggestions invisible.
+      highlight = "fg=#${c.muted}";
+    };
     syntaxHighlighting.enable = true;
 
     history = {

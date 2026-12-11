@@ -274,11 +274,58 @@ let
         selection-foreground = "c8c093";
       };
     };
+    # solarized-dark — https://ethanschoonover.com/solarized/
+    # Hexes are Solarized's own names: base03 (bg), base02 (surface), base0
+    # (fg), yellow (gold). The terminal palette is upstream's canonical 16-colour
+    # layout verbatim (as terminalcolors.com ships it): the bright slots hold the
+    # content greys, so bright black IS the background — anything drawn in
+    # colour 8 is invisible, hence zsh's autosuggestions take `muted` instead
+    # ('zsh.nix'). One departure: `muted` is base00 (657b83), not the
+    # secondary-content base01 (586e75), which is too dim as text on `surface`,
+    # and muted paints unfocused titles.
+    solarized-dark = {
+      bg = "002b36";
+      surface = "073642";
+      fg = "839496";
+      muted = "657b83";
+      blue = "268bd2";
+      gold = "b58900";
+      red = "dc322f";
+      green = "859900";
+
+      terminal = {
+        background = "002b36";
+        foreground = "839496";
+
+        regular0 = "073642";
+        regular1 = "dc322f";
+        regular2 = "859900";
+        regular3 = "b58900";
+        regular4 = "268bd2";
+        regular5 = "d33682";
+        regular6 = "2aa198";
+        regular7 = "eee8d5";
+
+        bright0 = "002b36";
+        bright1 = "cb4b16";
+        bright2 = "586e75";
+        bright3 = "657b83";
+        bright4 = "839496";
+        bright5 = "6c71c4";
+        bright6 = "93a1a1";
+        bright7 = "fdf6e3";
+
+        cursor = "002b36 839496";
+        selection-background = "073642";
+        selection-foreground = "93a1a1";
+      };
+    };
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
   # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material" | "kanagawa"
-  active = "kanagawa";
+  # | "solarized-dark"
+  active = "solarized-dark";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
   # window titles and mako. Its package has to be in `home.packages`
