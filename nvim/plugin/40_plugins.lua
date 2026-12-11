@@ -316,9 +316,11 @@ now(function()
 		"https://github.com/nyoom-engineering/oxocarbon.nvim",
 		"https://github.com/sainnhe/gruvbox-material",
 		"https://github.com/rebelot/kanagawa.nvim",
+		{ src = "https://github.com/rose-pine/neovim", name = "rose-pine" },
 	})
 
-	-- One per palette in 'modules/home/theme.nix' (nightfox carries duskfox).
+	-- One per palette in 'modules/home/theme.nix' (nightfox carries nightfox,
+	-- carbonfox and duskfox).
 	-- Default on startup; try others live with `:colorscheme <name>`.
 	-- Nightfox ships: `nightfox`, `carbonfox`, `duskfox`, `nordfox`, `terafox`,
 	-- `dayfox` and `dawnfox` (light).
@@ -328,9 +330,11 @@ now(function()
 	-- foreground, to match 'theme.nix'. Kanagawa names its variant in the
 	-- scheme: `kanagawa-wave` (the 'theme.nix' palette), `-dragon`, `-lotus`.
 	-- `solarized-dark` is not a plugin: it lives in 'nvim/colors/' and is built
-	-- with 'mini.base16'.
+	-- with 'mini.base16'. Rosé Pine's repo is plainly `neovim`, hence the
+	-- `name`; its scheme names the variant: `rose-pine-main` (the 'theme.nix'
+	-- palette), `-moon`, `-dawn` (light).
 	vim.o.background = "dark"
 	vim.g.gruvbox_material_background = "hard"
 	vim.g.gruvbox_material_foreground = "material"
-	vim.cmd("colorscheme solarized-dark")
+	vim.cmd("colorscheme rose-pine-main")
 end)

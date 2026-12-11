@@ -1,0 +1,138 @@
+// zellij ships no carbonfox. Derived from 'nightfox.kdl' here (zellij's
+// built-in nightfox with the bar background matched) by palette role: every
+// colour that is a nightfox.nvim palette entry (bg1, fg1, fg2, blue, green,
+// …) is swapped for carbonfox's entry of the same name, as nightfox.nvim's
+// own palette loader reports them. The shades zellij generated around those
+// (dimmed ribbon hints, brightened selected text) keep their relation: greys
+// take the same lightness offset from the nearest role, saturated colours
+// the same brightness ratio on the role of the nearest hue. Carbonfox's
+// `yellow` and `orange` are teals by design (IBM Carbon has no yellow), and
+// they carry over as such.
+themes {
+    carbonfox {
+        text_unselected {
+            base 188 188 188
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 211 166 255
+        }
+        text_selected {
+            base 188 188 188
+            background 80 80 80
+            emphasis_0 63 227 225
+            emphasis_1 51 177 255
+            emphasis_2 41 212 119
+            emphasis_3 226 178 255
+        }
+        ribbon_selected {
+            base 22 22 22
+            background 37 190 106
+            emphasis_0 147 51 93
+            emphasis_1 21 74 74
+            emphasis_2 83 65 112
+            emphasis_3 62 88 132
+        }
+        ribbon_unselected {
+            base 22 22 22
+            background 242 244 248
+            emphasis_0 160 56 101
+            emphasis_1 69 69 69
+            emphasis_2 67 95 143
+            emphasis_3 139 109 187
+        }
+        ribbon_hover {
+            base 22 22 22
+            background 182 184 187
+            emphasis_0 160 56 101
+            emphasis_1 45 45 45
+            emphasis_2 53 74 112
+            emphasis_3 106 83 142
+        }
+        table_title {
+            base 37 190 106
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 211 166 255
+        }
+        table_cell_selected {
+            base 182 184 187
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 190 149 255
+        }
+        table_cell_unselected {
+            base 182 184 187
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 211 166 255
+        }
+        list_selected {
+            base 182 184 187
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 190 149 255
+        }
+        list_unselected {
+            base 182 184 187
+            background 22 22 22
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 37 190 106
+            emphasis_3 211 166 255
+        }
+        frame_selected {
+            base 37 190 106
+            background 0
+            emphasis_0 61 219 217
+            emphasis_1 51 177 255
+            emphasis_2 190 149 255
+            emphasis_3 190 149 255
+        }
+        frame_highlight {
+            base 61 219 217
+            background 0
+            emphasis_0 190 149 255
+            emphasis_1 61 219 217
+            emphasis_2 61 219 217
+            emphasis_3 61 219 217
+        }
+        exit_code_success {
+            base 37 190 106
+            background 0
+            emphasis_0 51 177 255
+            emphasis_1 22 22 22
+            emphasis_2 190 149 255
+            emphasis_3 120 169 255
+        }
+        exit_code_error {
+            base 250 87 157
+            background 0
+            emphasis_0 8 189 186
+            emphasis_1 61 219 217
+            emphasis_2 190 149 255
+            emphasis_3 51 177 255
+        }
+        multiplayer_user_colors {
+            player_1 190 149 255
+            player_2 120 169 255
+            player_3 200 165 255
+            player_4 8 189 186
+            player_5 51 177 255
+            player_6 37 190 106
+            player_7 250 87 157
+            player_8 55 197 196
+            player_9 7 163 161
+            player_10 249 87 157
+        }
+    }
+}

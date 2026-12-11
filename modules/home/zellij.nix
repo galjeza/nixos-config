@@ -12,13 +12,14 @@ let
   # length.
   #
   # Each theme is a KDL file in 'zellij-themes/', named after the 'theme.nix'
-  # palette it goes with. vague + moonfly are upstream verbatim, and kanagawa
-  # and solarized-dark are zellij's built-in ones with the bar background
-  # matched — per-widget emphasis colours that don't derive from a 7-colour
-  # palette — so only the *name* comes from 'theme.nix'. duskfox, oxocarbon and gruvbox-material
-  # have no upstream file in this format; their header comments say how they
-  # were derived. Only the active one is installed (as
-  # ~/.config/zellij/themes/<name>.kdl), so switching the global theme to a
+  # palette it goes with. vague + moonfly are upstream verbatim, kanagawa,
+  # solarized-dark and nightfox are zellij's built-in ones and rose-pine is
+  # Rosé Pine's own port, those four with the bar background matched —
+  # per-widget emphasis colours that don't derive from a 7-colour palette — so
+  # only the *name* comes from 'theme.nix'. duskfox, oxocarbon,
+  # gruvbox-material and carbonfox have no upstream file in this format; their
+  # header comments say how they were derived. Only the active one is installed
+  # (as ~/.config/zellij/themes/<name>.kdl), so switching the global theme to a
   # palette with no file here fails the build instead of silently falling back
   # to zellij's default colours.
   activeTheme = theme.name;

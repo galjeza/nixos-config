@@ -320,12 +320,143 @@ let
         selection-foreground = "93a1a1";
       };
     };
+    # rose-pine (main) — https://rosepinetheme.com
+    # Hexes are Rosé Pine's role names: base (bg), overlay (surface), text (fg),
+    # subtle (muted), gold, love (red), foam (green, as in its terminal ports).
+    # The terminal block is rose-pine/foot verbatim (it sets no selection
+    # colours, so foot's default inverse-video selection applies). Departures:
+    #  - The `blue` slot is the accent, and carries Rose (ebbcba): rose-pine/i3
+    #    focuses windows with it. Pine (31748f), the terminal's blue, is too dark
+    #    for a focused border or the prompt path.
+    #  - `muted` is subtle (908caa), not muted (6e6a86), which is too dim as text
+    #    on `surface`, and muted paints unfocused titles.
+    rose-pine = {
+      bg = "191724";
+      surface = "26233a";
+      fg = "e0def4";
+      muted = "908caa";
+      blue = "ebbcba";
+      gold = "f6c177";
+      red = "eb6f92";
+      green = "9ccfd8";
+
+      terminal = {
+        background = "191724";
+        foreground = "e0def4";
+
+        regular0 = "26233a";
+        regular1 = "eb6f92";
+        regular2 = "9ccfd8";
+        regular3 = "f6c177";
+        regular4 = "31748f";
+        regular5 = "c4a7e7";
+        regular6 = "ebbcba";
+        regular7 = "e0def4";
+
+        bright0 = "47435d";
+        bright1 = "ff98ba";
+        bright2 = "c5f9ff";
+        bright3 = "ffeb9e";
+        bright4 = "5b9ab7";
+        bright5 = "eed0ff";
+        bright6 = "ffe5e3";
+        bright7 = "fefcff";
+
+        flash = "f6c177";
+        cursor = "191724 e0def4";
+      };
+    };
+    # nightfox — https://github.com/EdenEast/nightfox.nvim
+    # Hexes are nightfox.nvim's palette names: bg1 (bg), bg3 (surface), fg1
+    # (fg), comment (muted), and its blue/yellow/red/green. The terminal block
+    # is upstream's extra/nightfox/nightfox.ghostty verbatim (there is no foot
+    # port; every terminal port carries the same 16 colours).
+    nightfox = {
+      bg = "192330";
+      surface = "29394f";
+      fg = "cdcecf";
+      muted = "738091";
+      blue = "719cd6";
+      gold = "dbc074";
+      red = "c94f6d";
+      green = "81b29a";
+
+      terminal = {
+        background = "192330";
+        foreground = "cdcecf";
+
+        regular0 = "393b44";
+        regular1 = "c94f6d";
+        regular2 = "81b29a";
+        regular3 = "dbc074";
+        regular4 = "719cd6";
+        regular5 = "9d79d6";
+        regular6 = "63cdcf";
+        regular7 = "dfdfe0";
+
+        bright0 = "575860";
+        bright1 = "d16983";
+        bright2 = "8ebaa4";
+        bright3 = "e0c989";
+        bright4 = "86abdc";
+        bright5 = "baa1e2";
+        bright6 = "7ad5d6";
+        bright7 = "e4e4e5";
+
+        cursor = "192330 cdcecf";
+        selection-background = "2b3b51";
+        selection-foreground = "cdcecf";
+      };
+    };
+    # carbonfox — https://github.com/EdenEast/nightfox.nvim (extra/carbonfox/)
+    # Hexes are nightfox.nvim's carbonfox palette names: bg1 (bg), bg3
+    # (surface), fg1 (fg), comment (muted), and its blue/red/green. Carbonfox
+    # has no yellow (IBM Carbon doesn't): its `yellow` is a teal, so `gold`
+    # carries that teal, as the terminal's yellow slot does. The terminal block
+    # is upstream's extra/carbonfox/carbonfox.ghostty verbatim.
+    carbonfox = {
+      bg = "161616";
+      surface = "353535";
+      fg = "f2f4f8";
+      muted = "6e6f70";
+      blue = "78a9ff";
+      gold = "08bdba";
+      red = "ee5396";
+      green = "25be6a";
+
+      terminal = {
+        background = "161616";
+        foreground = "f2f4f8";
+
+        regular0 = "282828";
+        regular1 = "ee5396";
+        regular2 = "25be6a";
+        regular3 = "08bdba";
+        regular4 = "78a9ff";
+        regular5 = "be95ff";
+        regular6 = "33b1ff";
+        regular7 = "dfdfe0";
+
+        bright0 = "484848";
+        bright1 = "f16da6";
+        bright2 = "46c880";
+        bright3 = "2dc7c4";
+        bright4 = "8cb6ff";
+        bright5 = "c8a5ff";
+        bright6 = "52bdff";
+        bright7 = "e4e4e5";
+
+        cursor = "161616 f2f4f8";
+        selection-background = "2a2a2a";
+        selection-foreground = "f2f4f8";
+      };
+    };
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
   # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material" | "kanagawa"
-  # | "solarized-dark"
-  active = "solarized-dark";
+  # | "solarized-dark" | "rose-pine" | "nightfox" | "carbonfox"
+  active = "rose-pine";
 
   # Monospace family for every chrome that renders text: foot, the sway bar and
   # window titles and mako. Its package has to be in `home.packages`
