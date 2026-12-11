@@ -127,6 +127,7 @@
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed
     mullvad-browser # Tor Browser's anti-fingerprinting minus Tor — use behind the VPN
+    feather # Monero wallet; nixpkgs builds it against its own tor (TOR_DIR), so no services.tor needed
     loupe # gnome image viewer — opens svg, png, jpg, etc.
     libreoffice # office suite — open/view/edit docx (with images), odt, xlsx, etc.
     opencode

@@ -98,7 +98,12 @@ let
   #   ops-init    create + format + open + mount the vault (what `ensure` auto-runs)
   #   ops-open    open + mount an existing vault (what `ensure` auto-runs if locked)
   #   ops-close   unmount + lock (VM must be stopped first)
-  #   ops-wipe    destroy the key + image — unrecoverable (this is the "delete")
+  #   ops-wipe    the full "delete": if the VM is up it first logs out of Mullvad
+  #               (revokes the device, frees a slot) + powers off, THEN erases the
+  #               LUKS key + removes the image — unrecoverable. Run it on a
+  #               RUNNING VM (don't vm-stop first) so the device gets revoked; a
+  #               device left on a stopped-then-wiped box must be revoked on
+  #               account.mullvad.net.
   #   ops-status  show image size / open / mounted state
   opsVault = pkgs.writeShellScript "ops-vault" ''
     set -euo pipefail
@@ -118,8 +123,14 @@ let
         fi
         ${pkgs.coreutils}/bin/truncate -s "$size" "$img"
         chmod 600 "$img"
-        echo "ops-vault: formatting $img — choose a strong passphrase (it is the ONLY way to open the vault)."
-        sudo "$cs" luksFormat --type luks2 "$img"
+        echo "ops-vault: formatting $img — at the confirm prompt type YES in CAPITALS, then choose a strong passphrase (it is the ONLY way to open the vault)."
+        # If luksFormat is aborted (e.g. lowercase 'yes') or fails, don't leave a
+        # half-made unformatted image behind — that wedges the next ensure/open.
+        if ! sudo "$cs" luksFormat --type luks2 "$img"; then
+          rm -f "$img"
+          echo "ops-vault: format did not complete — removed the empty $img. Re-run \`vm\` (or ops-init) and type YES in CAPITALS at the confirm prompt." >&2
+          exit 1
+        fi
         sudo "$cs" open "$img" "$map"
         sudo ${pkgs.e2fsprogs}/bin/mkfs.ext4 -q "/dev/mapper/$map"
         ${pkgs.coreutils}/bin/mkdir -p "$mnt"
@@ -148,6 +159,24 @@ let
         printf 'Type WIPE to confirm: '
         read -r ans
         [ "$ans" = "WIPE" ] || { echo "aborted."; exit 1; }
+        # Revoke the VM's Mullvad device BEFORE erasing. The device's key lives
+        # inside the vault we're about to destroy, so `mullvad account logout`
+        # (which removes the device from the account and frees a slot) only works
+        # while the VM is still up — once the vault is gone it can only be revoked
+        # on account.mullvad.net. So: if the VM is running, log out + power it off
+        # here; if it's already stopped, warn that the slot will be orphaned.
+        if ${pkgs.procps}/bin/pgrep -f ops.qcow2 >/dev/null 2>&1; then
+          echo "ops-vault: revoking the VM's Mullvad device (logout) — enter the VM password (operator) if asked…"
+          ${sshVm} 'mullvad account logout' \
+            && echo "ops-vault: Mullvad device revoked (slot freed)." \
+            || echo "ops-vault: WARNING — logout failed; revoke this device yourself at account.mullvad.net." >&2
+          ${sshVm} 'sudo poweroff' >/dev/null 2>&1 || true
+          sleep 2
+          ${pkgs.procps}/bin/pkill -f ops.qcow2 2>/dev/null || true
+          sleep 1
+        else
+          echo "ops-vault: NOTE — VM is not running, so its Mullvad device can't be auto-revoked (its key was inside the vault). If this engagement registered one, revoke it at account.mullvad.net." >&2
+        fi
         if is_mounted; then
           sudo ${pkgs.util-linux}/bin/umount "$mnt" || { echo "ops-vault: $mnt is busy — stop the VM first (vm-stop)." >&2; exit 1; }
         fi

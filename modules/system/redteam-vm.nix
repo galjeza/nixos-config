@@ -746,6 +746,7 @@ in
     # needs vim.pack, which only exists on 0.13+.
     git
     ripgrep
+    fzf # the strix() model picker (and general fuzzy selection)
     python3
     uv # Strix installs with `uv tool install strix-agent`
     opencode # AI coding agent. Providers: the built-in `zai-coding-plan`
@@ -985,7 +986,9 @@ in
 
   # The `strix` wrapper (Strix runs only in this VM; the host has none): a
   # provider selector (STRIX_PROVIDER, default opencode/DeepSeek; STRIX_ACCOUNT
-  # a|b for the pooled OpenCode subs; STRIX_MODEL for z.ai), a throwaway per-run
+  # a|b for the pooled OpenCode subs; STRIX_MODEL for either provider's model) —
+  # with an fzf model picker (like OpenCode's /models) shown when you run `strix`
+  # on a tty with nothing pinned (STRIX_PICK=0 to skip) — a throwaway per-run
   # config copy (keeps the shared key pristine), the Caido
   # patch on PYTHONPATH, and — unique to the VM — a fail-closed `opcheck` gate so
   # a scan never launches unless egress is confirmed on the Mullvad tunnel.
@@ -1037,6 +1040,27 @@ in
           "''${SHELL:-/run/current-system/sw/bin/bash}"
     }
 
+    # Fuzzy model picker for strix() — mirrors OpenCode's /models. Prints the
+    # chosen "<provider> <model>" to stdout (fzf's UI goes to /dev/tty, so this
+    # is safe inside $(...)). Lists every model the `opencode_go/` route serves
+    # (the `-free` ones the OpenCode Go sub includes, plus the paid ones) and the
+    # z.ai GLM coding-plan models (a separate route in the wrapper). `opencode
+    # models` populates/reads its own cache; if it's empty the z.ai lines still
+    # give a non-empty menu. (awk ignores the leading indent on the zai lines.)
+    _strix_pick() {
+      local list
+      list=$(opencode models 2>/dev/null | sed -n 's#^opencode-go/#opencode #p')
+      list="$list
+      zai glm-5.3-flash
+      zai glm-5.4
+      zai glm-5.3"
+      printf '%s\n' "$list" \
+        | awk 'NF==2{printf "%-9s %s\n",$1,$2}' \
+        | fzf --prompt='strix model > ' --reverse --height=60% \
+              --header='Pick the model for this strix run — ESC uses defaults' \
+        | awk '{print $1, $2}'
+    }
+
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
       # Strix leaves every finished run's sandbox container behind (Exited), with
@@ -1058,8 +1082,25 @@ in
         *" --skills "*|*" --skills="*) : ;;
         *) set -- --skills operator/ip_rotation "$@" ;;
       esac
-      local cfg provider model pp rc
+      local cfg provider model pp rc sel
+      # Localise the two selectors (seeded from the environment) so a pick below
+      # stays in THIS call — a bare assignment would leak into the interactive
+      # shell, and since the picker only runs when both are empty, the next
+      # `strix` (even `--resume`) would then skip it. Not exported: the wrapper
+      # translates them into STRIX_LLM itself, strix never reads them directly.
+      local STRIX_PROVIDER="''${STRIX_PROVIDER:-}" STRIX_MODEL="''${STRIX_MODEL:-}"
       pp="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}"
+      # Model picker (like OpenCode's): with nothing pinned and on a terminal,
+      # fuzzy-pick the provider+model for this run. Skip it by setting STRIX_MODEL
+      # / STRIX_PROVIDER (e.g. the parallel per-account runs) or STRIX_PICK=0.
+      if [ -z "''${STRIX_PROVIDER:-}" ] && [ -z "''${STRIX_MODEL:-}" ] \
+         && [ "''${STRIX_PICK:-1}" != 0 ] && [ -t 1 ] \
+         && command -v fzf >/dev/null 2>&1; then
+        sel=$(_strix_pick)
+        if [ -n "$sel" ]; then
+          STRIX_PROVIDER="''${sel%% *}"; STRIX_MODEL="''${sel#* }"
+        fi
+      fi
       provider="''${STRIX_PROVIDER:-opencode}"
       cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
       cp ~/.strix/cli-config.json "$cfg" 2>/dev/null || echo '{"env":{}}' >"$cfg"
@@ -1084,11 +1125,14 @@ in
           rc=$?
           ;;
         opencode)
-          # OpenCode Go (DeepSeek-V4.1-Flash). Two subscriptions pooled MANUALLY:
-          # STRIX_ACCOUNT=a (default) | b picks the key (OPENCODE_API_KEY_A / _B
-          # from the host secrets share). Run two scans at once, one per account,
-          # or flip when one hits its 5h/weekly limit.
+          # OpenCode Go. Model defaults to deepseek-v4.1-flash; STRIX_MODEL (or
+          # the picker above) selects any model the `opencode_go/` route serves,
+          # e.g. STRIX_MODEL=subq-savant-1.4-free for a free one. Two subscriptions
+          # pooled MANUALLY: STRIX_ACCOUNT=a (default) | b picks the key
+          # (OPENCODE_API_KEY_A / _B from the host secrets share). Run two scans at
+          # once, one per account, or flip when one hits its 5h/weekly limit.
           local acct key
+          model="''${STRIX_MODEL:-deepseek-v4.1-flash}"
           acct="''${STRIX_ACCOUNT:-a}"
           case "$acct" in
             a) key="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}" ;;
@@ -1101,7 +1145,7 @@ in
           fi
           PYTHONPATH="$pp" \
           STRIX_TELEMETRY=0 \
-          STRIX_LLM="opencode_go/deepseek-v4.1-flash" \
+          STRIX_LLM="opencode_go/$model" \
           OPENCODE_API_KEY="$key" \
           LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
             command strix --config "$cfg" "$@"
