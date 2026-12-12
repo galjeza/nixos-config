@@ -120,9 +120,12 @@
     slurp
     wl-clipboard
     pavucontrol
-    # The family named by the `font` line in 'theme.nix'. A different one
-    # there needs its package here.
-    nerd-fonts.jetbrains-mono
+    # The family named by the `font` line in 'theme.nix' (Iosevka Term). A
+    # different one there needs its package here. It has no Nerd Font icons;
+    # those come from the symbols-only font as a fontconfig fallback (foot and
+    # everything else pick it up).
+    (iosevka-bin.override { variant = "SGr-IosevkaTerm"; })
+    nerd-fonts.symbols-only
     google-chrome
     firefox
     tor-browser # bundles its own tor daemon; no services.tor needed

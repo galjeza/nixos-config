@@ -320,6 +320,60 @@ let
         selection-foreground = "93a1a1";
       };
     };
+    # ubuntu — the classic Ubuntu GNOME Terminal: Tango on aubergine (as in
+    # Ubuntu 18.10). Both halves are from Ubuntu's own packages, cosmic branch:
+    #  - the 16 ANSI colours are the default `palette` in gnome-terminal
+    #    3.30.1-1ubuntu1's src/org.gnome.Terminal.gschema.xml (= Tango), and
+    #    `use-theme-colors` defaults to true, so the GTK theme sets fg/bg;
+    #  - yaru-theme 18.10.6's gtk/src/light/gtk-3.0/_ubuntu-colors.scss sets
+    #    $terminal_bg_color #300A24 and $terminal_fg_color white, and
+    #    $terminal_base_color lighten(#300A24, 5%) = 450e34, used as `surface`.
+    # The terminal block is those values verbatim (the cursor follows the text
+    # colour, as in GNOME Terminal; no selection colours). Chrome slots: `blue`
+    # is the accent (focused borders, the prompt path), Tango Sky Blue light
+    # (729fcf), the light blue of Ubuntu's bold prompt path — Tango's 3465a4
+    # is 3:1 on the aubergine, too dim for a border. `muted` is Tango
+    # Aluminium 4 (888a85), `gold` Butter 3 (c4a000), `red` Scarlet Red 1,
+    # `green` Chameleon 1, the bright slots the prompt's user@host shows in.
+    ubuntu = {
+      bg = "300a24";
+      surface = "450e34";
+      fg = "ffffff";
+      muted = "888a85";
+      blue = "729fcf";
+      gold = "c4a000";
+      red = "ef2929";
+      green = "8ae234";
+      # The bar's focused workspace is marked by this text colour alone (no
+      # block): the bright terminal cyan, like the zellij bar's active tab
+      # ('zellij-themes/ubuntu.kdl'). 11.0:1 on the aubergine.
+      workspace = "34e2e2";
+
+      terminal = {
+        background = "300a24";
+        foreground = "ffffff";
+
+        regular0 = "2e3436";
+        regular1 = "cc0000";
+        regular2 = "4e9a06";
+        regular3 = "c4a000";
+        regular4 = "3465a4";
+        regular5 = "75507b";
+        regular6 = "06989a";
+        regular7 = "d3d7cf";
+
+        bright0 = "555753";
+        bright1 = "ef2929";
+        bright2 = "8ae234";
+        bright3 = "fce94f";
+        bright4 = "729fcf";
+        bright5 = "ad7fa8";
+        bright6 = "34e2e2";
+        bright7 = "eeeeec";
+
+        cursor = "300a24 ffffff";
+      };
+    };
     # rose-pine (main) — https://rosepinetheme.com
     # Hexes are Rosé Pine's role names: base (bg), overlay (surface), text (fg),
     # subtle (muted), gold, love (red), foam (green, as in its terminal ports).
@@ -455,13 +509,14 @@ let
 
   # ── The one switch ──────────────────────────────────────────────────────────
   # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material" | "kanagawa"
-  # | "solarized-dark" | "rose-pine" | "nightfox" | "carbonfox"
-  active = "rose-pine";
+  # | "solarized-dark" | "rose-pine" | "nightfox" | "carbonfox" | "ubuntu"
+  active = "ubuntu";
 
-  # Monospace family for every chrome that renders text: foot, the sway bar and
-  # window titles and mako. Its package has to be in `home.packages`
-  # ('default.nix'), so a swap is this line plus that one.
-  font = "JetBrainsMono Nerd Font Mono";
+  # Monospace family for every chrome that renders text: foot, the sway bar
+  # and window titles, mako and fontconfig's default monospace. Its package
+  # has to be in `home.packages` ('default.nix'), so a swap is this line plus
+  # that one.
+  font = "Iosevka Term";
 in
 {
   # Exposed to every other home-manager module, and to the system modules, as

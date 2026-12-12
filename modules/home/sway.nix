@@ -408,11 +408,22 @@ in
               border = "#${c.surface}";
               text = "#${c.fg}";
             };
-            focusedWorkspace = {
-              background = "#${c.blue}";
-              border = "#${c.blue}";
-              text = "#${c.bg}";
-            };
+            # A palette that sets `workspace` marks the focused workspace by
+            # its text colour alone, on the bar's own background; otherwise it
+            # is a `blue` block.
+            focusedWorkspace =
+              if c ? workspace then
+                {
+                  background = "#${c.bg}";
+                  border = "#${c.bg}";
+                  text = "#${c.workspace}";
+                }
+              else
+                {
+                  background = "#${c.blue}";
+                  border = "#${c.blue}";
+                  text = "#${c.bg}";
+                };
           };
         }
       ];

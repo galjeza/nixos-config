@@ -329,12 +329,12 @@ now(function()
 	-- these globals when the scheme loads: hard background with the material
 	-- foreground, to match 'theme.nix'. Kanagawa names its variant in the
 	-- scheme: `kanagawa-wave` (the 'theme.nix' palette), `-dragon`, `-lotus`.
-	-- `solarized-dark` is not a plugin: it lives in 'nvim/colors/' and is built
-	-- with 'mini.base16'. Rosé Pine's repo is plainly `neovim`, hence the
+	-- `solarized-dark` and `ubuntu` are not plugins: they live in 'nvim/colors/'
+	-- and are built with 'mini.base16'. Rosé Pine's repo is plainly `neovim`, hence the
 	-- `name`; its scheme names the variant: `rose-pine-main` (the 'theme.nix'
 	-- palette), `-moon`, `-dawn` (light).
 	vim.o.background = "dark"
 	vim.g.gruvbox_material_background = "hard"
 	vim.g.gruvbox_material_foreground = "material"
-	vim.cmd("colorscheme rose-pine-main")
+	vim.cmd("colorscheme ubuntu")
 end)
