@@ -5,6 +5,11 @@
 //    zellij.nix); table_title's black (0 0 0) background likewise;
 //  - the frame/exit-code `background 0 0 0` (pure black) -> `background 0`,
 //    the terminal-default form zellij's built-in themes use.
+//  - tabs ("ribbons") are not blocks: like the swaybar's workspaces, every
+//    tab sits on base and only its name's colour changes — the active one the
+//    terminal's bright blue (91 154 183, as the swaybar's focused workspace),
+//    the others subtle (144 140 170), a hovered one text (224 222 244). The
+//    ribbon_hover block is added for that.
 themes {
   rose-pine {
     text_unselected {
@@ -24,16 +29,24 @@ themes {
       emphasis_3 196 167 231
     }
     ribbon_selected {
-      base 33 32 46
-      background 49 116 143
+      base 91 154 183
+      background 25 23 36
       emphasis_0 246 193 119
       emphasis_1 235 188 186
       emphasis_2 196 167 231
       emphasis_3 156 207 216
     }
     ribbon_unselected {
-      base 25 23 36
-      background 224 222 244
+      base 144 140 170
+      background 25 23 36
+      emphasis_0 246 193 119
+      emphasis_1 235 188 186
+      emphasis_2 196 167 231
+      emphasis_3 156 207 216
+    }
+    ribbon_hover {
+      base 224 222 244
+      background 25 23 36
       emphasis_0 246 193 119
       emphasis_1 235 188 186
       emphasis_2 196 167 231

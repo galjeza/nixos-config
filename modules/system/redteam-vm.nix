@@ -1048,17 +1048,35 @@ in
     # models` populates/reads its own cache; if it's empty the z.ai lines still
     # give a non-empty menu. (awk ignores the leading indent on the zai lines.)
     _strix_pick() {
-      local list
-      list=$(opencode models 2>/dev/null | sed -n 's#^opencode-go/#opencode #p')
-      list="$list
-      zai glm-5.3-flash
-      zai glm-5.4
-      zai glm-5.3"
-      printf '%s\n' "$list" \
-        | awk 'NF==2{printf "%-9s %s\n",$1,$2}' \
+      # Human labels for the two OpenCode accounts, so the picker can show WHOSE
+      # usage each row burns. The gateway doesn't expose the account email to the
+      # API key (no /me endpoint), so set these in the secrets `env` if you want
+      # something recognisable shown — e.g.
+      #   export OPENCODE_LABEL_A="work@example.com"
+      #   export OPENCODE_LABEL_B="personal@example.com"
+      # Otherwise they fall back to "account a" / "account b".
+      local a_lbl b_lbl
+      a_lbl="''${OPENCODE_LABEL_A:-account a}"
+      b_lbl="''${OPENCODE_LABEL_B:-account b}"
+      # One row per (account, model) for OpenCode — the account chooses which
+      # subscription's usage the run bills to — plus account-less rows for zai.
+      # Each line is  <display>TAB<canonical>, where the canonical tail is the
+      # machine form `provider account model` ("-" account when N/A). fzf shows
+      # only the display (--with-nth=1) and the tail is cut back out on select,
+      # so a label containing spaces (an email) can't corrupt the parse.
+      {
+        opencode models 2>/dev/null | sed -n 's#^opencode-go/##p' | while IFS= read -r m; do
+          printf 'opencode  %-24s %s\topencode a %s\n' "$a_lbl" "$m" "$m"
+          printf 'opencode  %-24s %s\topencode b %s\n' "$b_lbl" "$m" "$m"
+        done
+        for m in glm-5.3-flash glm-5.4 glm-5.3; do
+          printf 'zai       %-24s %s\tzai - %s\n' '—' "$m" "$m"
+        done
+      } \
         | fzf --prompt='strix model > ' --reverse --height=60% \
-              --header='Pick the model for this strix run — ESC uses defaults' \
-        | awk '{print $1, $2}'
+              --delimiter='\t' --with-nth=1 \
+              --header='provider · account (whose usage) · model — ESC uses defaults' \
+        | cut -d"$(printf '\t')" -f2
     }
 
     strix() {
@@ -1083,12 +1101,14 @@ in
         *) set -- --skills operator/ip_rotation "$@" ;;
       esac
       local cfg provider model pp rc sel
-      # Localise the two selectors (seeded from the environment) so a pick below
+      # Localise the selectors (seeded from the environment) so a pick below
       # stays in THIS call — a bare assignment would leak into the interactive
-      # shell, and since the picker only runs when both are empty, the next
-      # `strix` (even `--resume`) would then skip it. Not exported: the wrapper
-      # translates them into STRIX_LLM itself, strix never reads them directly.
-      local STRIX_PROVIDER="''${STRIX_PROVIDER:-}" STRIX_MODEL="''${STRIX_MODEL:-}"
+      # shell, and since the picker only runs when provider+model are empty, the
+      # next `strix` (even `--resume`) would then skip it. STRIX_ACCOUNT is
+      # localised for the same reason now that the picker can set it. Not
+      # exported: the wrapper translates provider/model into STRIX_LLM and
+      # account into the key itself; strix never reads them directly.
+      local STRIX_PROVIDER="''${STRIX_PROVIDER:-}" STRIX_MODEL="''${STRIX_MODEL:-}" STRIX_ACCOUNT="''${STRIX_ACCOUNT:-}"
       pp="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}"
       # Model picker (like OpenCode's): with nothing pinned and on a terminal,
       # fuzzy-pick the provider+model for this run. Skip it by setting STRIX_MODEL
@@ -1096,9 +1116,17 @@ in
       if [ -z "''${STRIX_PROVIDER:-}" ] && [ -z "''${STRIX_MODEL:-}" ] \
          && [ "''${STRIX_PICK:-1}" != 0 ] && [ -t 1 ] \
          && command -v fzf >/dev/null 2>&1; then
+        local preacct="$STRIX_ACCOUNT"
         sel=$(_strix_pick)
         if [ -n "$sel" ]; then
-          STRIX_PROVIDER="''${sel%% *}"; STRIX_MODEL="''${sel#* }"
+          local rest acct
+          STRIX_PROVIDER="''${sel%% *}"   # first field: provider
+          rest="''${sel#* }"               # "account model"
+          acct="''${rest%% *}"             # account letter (or "-" for zai)
+          STRIX_MODEL="''${rest#* }"       # remainder: model
+          # The picked account wins, UNLESS STRIX_ACCOUNT was set on the command
+          # line (STRIX_ACCOUNT=b strix ...) — that stays authoritative.
+          [ "$acct" != "-" ] && [ -z "$preacct" ] && STRIX_ACCOUNT="$acct"
         fi
       fi
       provider="''${STRIX_PROVIDER:-opencode}"
