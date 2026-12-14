@@ -408,22 +408,14 @@ in
               border = "#${c.surface}";
               text = "#${c.fg}";
             };
-            # A palette that sets `workspace` marks the focused workspace by
-            # its text colour alone, on the bar's own background; otherwise it
-            # is a `blue` block.
-            focusedWorkspace =
-              if c ? workspace then
-                {
-                  background = "#${c.bg}";
-                  border = "#${c.bg}";
-                  text = "#${c.workspace}";
-                }
-              else
-                {
-                  background = "#${c.blue}";
-                  border = "#${c.blue}";
-                  text = "#${c.bg}";
-                };
+            # The focused workspace is marked by its text alone, on the bar's
+            # own background (no block): the terminal's bright blue, unless
+            # the palette names a `workspace` colour (solarized-dark does).
+            focusedWorkspace = {
+              background = "#${c.bg}";
+              border = "#${c.bg}";
+              text = "#${c.workspace or c.terminal.bright4}";
+            };
           };
         }
       ];
