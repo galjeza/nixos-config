@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, pkgs, ... }:
 
 {
   imports = [
@@ -29,11 +29,41 @@
   # mode flicker at handover).
   hardware.amdgpu.initrd.enable = true;
 
+  # ── CS2 on the 34" ultrawide ────────────────────────────────────────────────
+  # CS2 caps its horizontal FOV at 16:9, so native 3440x1440 only crops the
+  # top and bottom. gamescope runs it at 2560x1440 with black side bars (pixel
+  # for pixel a 27" 1440p screen) and, via --sdr-gamut-wideness (0 = accurate,
+  # 1 = max), adds saturation: a stand-in for NVIDIA's digital vibrance, done
+  # in the compositor, outside the game process, so nothing VAC can see.
+  # --force-grab-cursor keeps the mouse in relative mode (no cursor escaping
+  # mid-flick). Set CS2's own resolution to 2560x1440, 16:9, Fullscreen.
+  # extraPackages puts gamescope inside Steam's FHS env, where launch options
+  # run; a system-wide copy isn't on that PATH.
+  programs.steam.extraPackages = [ pkgs.gamescope ];
+  local.steamLaunchOptions."730" = lib.concatStringsSep " " [
+    "gamescope -W 3440 -H 1440 -w 2560 -h 1440 -S fit -f"
+    "--force-grab-cursor --sdr-gamut-wideness 0.5"
+    "-- gamemoderun %command%"
+  ];
+
   # ── Gaming ──────────────────────────────────────────────────────────────────
   # Steam + gamemode are in common.nix. Unlike the yoga there is no hybrid-GPU
   # offload and no second output here, so none of the laptop's PRIME /
   # XWayland-origin workarounds apply — the single Radeon drives everything and
   # the ultrawide already owns (0,0).
+  #
+  # While a game runs, gamemode pins the Radeon to its top DPM state
+  # (power_dpm_force_performance_level = high, back to `auto` on exit). Left on
+  # `auto`, a frame-capped game lets the card idle between frames and it
+  # bounces between ~770 and ~2870 MHz — uneven frame times (micro-stutter).
+  # gpu_device is the N in /sys/class/drm/cardN: the 7600 XT is card1 (card0
+  # is unused since amdgpu is in the initrd). If that ever changes, gamemode
+  # just logs an error and skips the GPU part.
+  programs.gamemode.settings.gpu = {
+    apply_gpu_optimisations = "accept-responsibility";
+    gpu_device = 1;
+    amd_performance_level = "high";
+  };
 
   # ── Wi-Fi: Realtek RTL8852CE (rtw89) ────────────────────────────────────────
   # This is a *combo* Wi-Fi 6E + Bluetooth chip: both radios share the same

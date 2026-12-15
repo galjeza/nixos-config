@@ -8,8 +8,13 @@ Steam is already up.
 Only fills in games whose launch option is missing or empty; anything set by
 hand in the Steam UI is left alone. Tools (Proton, the Steam Linux Runtimes,
 the redistributables) are skipped.
+
+The optional second argument is a JSON object of app id -> launch option
+(`local.steamLaunchOptions`, declared in common.nix). Those are *forced*: the
+declared value wins over whatever the Steam UI holds, on every start.
 """
 
+import json
 import os
 import re
 import sys
@@ -70,7 +75,7 @@ def dump(node, depth=0):
     return "".join(out)
 
 
-def main(launch_options):
+def main(launch_options, overrides):
     if steam_running():
         return
     games = list(installed_games())
@@ -82,7 +87,12 @@ def main(launch_options):
         changed = []
         for appid, name in games:
             app = child(apps, appid)
-            if not app.get("LaunchOptions"):
+            if appid in overrides:
+                if app.get("LaunchOptions") != overrides[appid]:
+                    app.remove_all_for("LaunchOptions")
+                    app["LaunchOptions"] = overrides[appid]
+                    changed.append(name)
+            elif not app.get("LaunchOptions"):
                 # VDFDict appends on assignment, so drop an empty "" first.
                 app.remove_all_for("LaunchOptions")
                 app["LaunchOptions"] = launch_options
@@ -95,4 +105,4 @@ def main(launch_options):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], json.loads(sys.argv[2]) if len(sys.argv) > 2 else {})

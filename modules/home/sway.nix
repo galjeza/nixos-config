@@ -313,10 +313,13 @@ in
         # highest refresh at that resolution — so "@100Hz" resolves to the
         # real 99.992Hz here, and would pick up 144Hz on its own if the
         # monitor is moved to DisplayPort (HDMI caps this panel at 100Hz).
+        # adaptive_sync is FreeSync: sway only uses it for fullscreen windows,
+        # so the desktop is unaffected. If loading screens flicker, turn it off.
         "Xiaomi Corporation Mi Monitor 0000000000000" = {
           mode = "3440x1440@100Hz";
           scale = "1";
           pos = "0 0";
+          adaptive_sync = "on";
         };
       };
 

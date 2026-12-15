@@ -9,7 +9,18 @@
 {
   # The palette is plain `_module.args`, so the system shares home-manager's:
   # the console colours (and with them the greeter) follow `active` too.
-  imports = [ ../home/theme.nix ];
+  imports = [
+    ../home/theme.nix
+    # Per-game Steam launch options a host forces (app id -> option), stamped
+    # by the steam wrapper below. Unlike the default, these overwrite whatever
+    # the Steam UI holds, so edit them here, not in Steam.
+    {
+      options.local.steamLaunchOptions = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+      };
+    }
+  ];
 
   nix = {
     settings = {
@@ -375,7 +386,7 @@
           # nvidia-offload only exists on PRIME-offload hosts.
           prefix = lib.optionalString config.hardware.nvidia.prime.offload.enableOffloadCmd "nvidia-offload ";
         in
-        "${stamp} ${lib.escapeShellArg "${prefix}gamemoderun %command%"} || true";
+        "${stamp} ${lib.escapeShellArg "${prefix}gamemoderun %command%"} ${lib.escapeShellArg (builtins.toJSON config.local.steamLaunchOptions)} || true";
     };
   };
   programs.gamemode = {
