@@ -143,8 +143,33 @@
       };
       open = false;
       nvidiaSettings = true;
-      package = config.boot.kernelPackages.nvidiaPackages.stable;
+      # Pinned to 620.73.04, the last driver that held up here. The NVPCF
+      # freeze (see the top of the graphics section) came back with 620.85.02,
+      # brought in by a flake.lock bump: ~20 boots on 620.73.04 from
+      # 2026-12-06 to 12-14 with no oops, then two freezes (12-14 20:26 and
+      # 12-15 11:14) in the first 17 h on 620.85.02. Hashes are nixpkgs'
+      # own for 620.73.04 (rev f13cc226). Test a newer driver before
+      # unpinning, and drop the pin if it stops building against a new kernel.
+      package = config.boot.kernelPackages.nvidiaPackages.mkDriver {
+        version = "620.73.04";
+        sha256_64bit = "sha256-tfLi1dqENbMlOTBAFbib9+si/grsjNaQW3puip+bjxs=";
+        sha256_aarch64 = "sha256-45QZFS3Hs9hN4tKRrfmripADVpZQqksB7pAEZaS+XkA=";
+        openSha256 = "sha256-+GPU2bXC/QWZTt0eH3dTvI0bMAta1GCdU2WFI4E4LWE=";
+        settingsSha256 = "sha256-Wrv0F7Eo9X/0Xv5DclI9aIe3FcRtbu9okQJuWBjL8es=";
+        persistencedSha256 = "sha256-QOndl1q7veD5aB6AfEe0/K2QHR8+ftLsei/aQrUCN3Q=";
+      };
     };
+
+    # When the NVPCF oops hits, the kernel is wedged: keys and the power
+    # button do nothing, and a 10 s hold doesn't always cut power, so the only
+    # way out has been to let the battery drain (10-21, 12-14, 12-15). Make
+    # any kernel oops panic and reboot 10 s later instead. The cost is that an
+    # oops this boot could otherwise limp past now reboots too. The oops is
+    # still in the previous boot's journal (`journalctl -b -1 -k`).
+    boot.kernelParams = [
+      "oops=panic"
+      "panic=10"
+    ];
 
     # powerManagement.enable wraps every suspend in nvidia-sleep.sh, which does
     # `chvt 63` before sleeping and switches back on resume so an X server on

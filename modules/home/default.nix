@@ -12,6 +12,7 @@
     ./git.nix
     ./gtk.nix
     ./lazygit.nix
+    ./linear-worker.nix
     ./llm-clients.nix
     ./meld.nix
     ./neovim.nix
@@ -153,6 +154,10 @@
     tree
     file
     difftastic # `difft` — structural (syntax-tree) diff; wired into lazygit
-    dbeaver-bin
+    # nixpkgs wraps DBeaver 26.3 with openjdk21, but upstream now ships
+    # class-file-69 (Java 25) jars and dbeaver.ini sets requiredJavaVersion=25,
+    # so the stock package dies at launch with UnsupportedClassVersionError.
+    # Drop the override once nixpkgs' package.nix stops taking `openjdk21`.
+    (dbeaver-bin.override { openjdk21 = jdk25; })
   ];
 }
