@@ -80,9 +80,8 @@
     extraOptions = [ ];
   };
 
-  # Tray applet, only on hosts that enable bluetooth. The desktop deliberately
-  # doesn't (its Wi-Fi/BT combo card shares one antenna), and there the applet
-  # would just fail every login.
+  # Tray applet, only on hosts that enable bluetooth (on a host without it the
+  # applet would just fail every login).
   services.blueman-applet.enable = osConfig.hardware.bluetooth.enable;
 
   # Installs zoxide *and* wires the `eval "$(zoxide init zsh)"` hook into zsh

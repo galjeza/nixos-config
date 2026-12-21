@@ -8,7 +8,7 @@ let
   # just baked in. The asar is built from source (a yarn build, with no binary
   # cache), so flipping this costs a couple of minutes on the next rebuild;
   # set it back to false to get the stock client from the cache instead.
-  withTetrioPlus = true;
+  withTetrioPlus = false;
 
   # Run the Electron client on Wayland natively instead of through Xwayland.
   #
@@ -46,10 +46,21 @@ let
   # with no NVIDIA vendor file, where Mesa is what glvnd would have chosen
   # anyway, so it stays unconditional rather than host-gated.
   mesaEgl = "/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json";
+
+  # Local bump to v11 — nixpkgs is still at 10 (the client nags "v10 → v11").
+  # Upstream update: https://github.com/NixOS/nixpkgs/pull/600374. Delete this
+  # block (and the `version`/`src` lines below) once that lands in the lock.
+  version = "11";
+  src = pkgs.fetchzip {
+    url = "https://tetr.io/about/desktop/builds/${version}/TETR.IO%20Setup.deb";
+    hash = "sha256-/PYQXtzcIdAdJGycrrRDSsNPmPHehOGdFY2YdVv02Lc=";
+    nativeBuildInputs = [ pkgs.dpkg ];
+  };
 in
 {
   home.packages = [
     ((pkgs.tetrio-desktop.override { inherit withTetrioPlus; }).overrideAttrs (old: {
+      inherit version src;
       postFixup = old.postFixup + ''
         wrapProgram $out/bin/tetrio \
           --set-default __EGL_VENDOR_LIBRARY_FILENAMES ${mesaEgl} \

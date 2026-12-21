@@ -353,6 +353,23 @@
     alsa.enable = true;
     alsa.support32Bit = true;
     pulse.enable = true;
+
+    # Bluetooth headphones: stay in high-quality A2DP. By default WirePlumber
+    # flips a headset to HSP/HFP (mono, 16 kHz "call" mode) the moment any app
+    # opens a mic, and a game with voice chat does that constantly, so music
+    # and game audio turn to mush. With autoswitch off the headphones keep
+    # A2DP and the PC's own mic is used; pick the "Headset Head Unit" profile
+    # in pavucontrol by hand for a call through the earbuds' mic. Codec order
+    # is PipeWire's own priority (aptX > AAC > SBC-XQ > SBC), so the best one
+    # the headphones support is chosen without config. Harmless on a host
+    # without Bluetooth.
+    wireplumber.extraConfig."52-bluetooth" = {
+      "wireplumber.settings"."bluetooth.autoswitch-to-headset-profile" = false;
+      "monitor.bluez.properties" = {
+        "bluez5.enable-sbc-xq" = true;
+        "bluez5.enable-hw-volume" = true;
+      };
+    };
   };
 
   # Firmware updates via LVFS. Run `fwupdmgr refresh` then `fwupdmgr update`

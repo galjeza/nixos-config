@@ -66,15 +66,20 @@
   };
 
   # ── Wi-Fi: Realtek RTL8852CE (rtw89) ────────────────────────────────────────
-  # This is a *combo* Wi-Fi 6E + Bluetooth chip: both radios share the same
-  # antenna path, and rtw89's BT-coexistence arbiter hands airtime to BT
-  # whenever the BT side is live. This box has no use for Bluetooth, so the BT
-  # function is kept unbound entirely — bluez off AND btusb blacklisted, so
-  # the radio never initialises and coexistence never kicks in. (Leaving
-  # `hardware.bluetooth.enable = false` alone is not enough: btusb still binds
-  # the USB BT function and powers the radio.)
-  hardware.bluetooth.enable = false;
-  boot.blacklistedKernelModules = [ "btusb" ];
+  # This is a *combo* Wi-Fi 6E + Bluetooth chip: both radios share the two
+  # rear-panel RP-SMA antennas, and rtw89's BT-coexistence arbiter splits
+  # airtime between them. Bluetooth was kept off (bluez disabled, btusb
+  # blacklisted) while the original antenna was dead: Wi-Fi sat at -84 dBm and
+  # BT had nothing left. Since 2026-12-15 two MikroTik HGO-antenna-OUT
+  # dual-band sticks are fitted (-53 dBm, ~720 Mbit/s), so BT is back on for
+  # headphones. Keep Wi-Fi on 5 GHz: BT is 2.4 GHz-only, so coexistence then
+  # costs little. If Wi-Fi drops while BT audio plays, suspect the antennas
+  # first.
+  hardware.bluetooth = {
+    enable = true;
+    settings.General.Experimental = true; # battery % reporting for some devices
+  };
+  services.blueman.enable = true;
 
   boot.extraModprobeConfig = ''
     # rtw89 defaults to PCIe ASPM L1 + clock-request power saving, which on
