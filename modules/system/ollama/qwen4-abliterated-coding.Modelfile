@@ -1,0 +1,37 @@
+# qwen4-abliterated-coding — built declaratively by ollama-create-coding.service
+# (modules/system/ollama.nix) from the pulled base below. This is the model we
+# actually use in opencode: the same abliterated Qwen4-35B-A3B weights as the
+# base, with the sampling and batch settings below. It shares the base's weight
+# blobs on disk, so it costs nothing extra to keep alongside it.
+#
+# FROM references the base by NAME (not a blob path), so `ollama create` can
+# rebuild this on a fresh machine once loadModels has pulled the base. Keep this
+# in step with the base tag in loadModels.
+FROM huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M
+TEMPLATE {{ .Prompt }}
+RENDERER qwen4
+PARSER qwen4
+# Qwen's thinking-mode preset (huggingface.co/Qwen/Qwen4-35B-A3B, "Best
+# Practices"); Qwen4 publishes no separate coding preset. The model thinks by
+# default (reasoning_effort "high").
+PARAMETER temperature 1
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER min_p 0
+PARAMETER repeat_penalty 1
+# The preset says 0, but the card allows 0-2 "to reduce endless repetition",
+# which the Qwen3.6 model we ran before kept falling into, and Unsloth reports
+# its Qwen4 quants "sometimes loop". 1.5 is what Qwen's non-thinking preset
+# uses; the card warns higher values may cause occasional language mixing. If
+# that shows up, try 1.0 or 0.
+PARAMETER presence_penalty 1.5
+# Multi-token prediction: the model's MTP head drafts this many tokens per step
+# for the main model to verify (speculative decoding). Taken from the base's own
+# params; the derived model would otherwise drop it.
+PARAMETER draft_num_predict 4
+# Prefill batch: Ollama passes this as both -b and -ub (default 512). With the
+# MoE experts partly in system RAM, llama.cpp streams them to the GPU once per
+# micro-batch, so bigger batches amortise that copy and prefill (opencode's
+# long prompts) gets much faster. Costs ~1 GB more VRAM for the compute buffer,
+# which --fit takes back by spilling a few more experts to RAM.
+PARAMETER num_batch 2048

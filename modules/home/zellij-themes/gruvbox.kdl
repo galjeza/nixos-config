@@ -1,0 +1,125 @@
+// The original gruvbox (morhetz) dark, medium contrast. gruvbox-material.kdl's
+// block with each colour swapped for its original-gruvbox counterpart, slot for
+// slot: text fg1 (ebdbb2), bg dark0 (282828), selected rows dark2 (504945), and
+// the bright accents — orange fe8019, aqua 8ec07c, green b8bb26, purple d3869b,
+// blue 83a598, red fb4934, yellow fabd2f.
+themes {
+	gruvbox {
+		text_unselected {
+			base 235 219 178
+			background 40 40 40
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		text_selected {
+			base 235 219 178
+			background 80 73 69
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		ribbon_selected {
+			base 40 40 40
+			background 184 187 38
+			emphasis_0 251 73 52
+			emphasis_1 254 128 25
+			emphasis_2 211 134 155
+			emphasis_3 131 165 152
+		}
+		ribbon_unselected {
+			base 40 40 40
+			background 213 196 161
+			emphasis_0 251 73 52
+			emphasis_1 235 219 178
+			emphasis_2 131 165 152
+			emphasis_3 211 134 155
+		}
+		table_title {
+			base 184 187 38
+			background 0
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		table_cell_selected {
+			base 235 219 178
+			background 80 73 69
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		table_cell_unselected {
+			base 235 219 178
+			background 40 40 40
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		list_selected {
+			base 235 219 178
+			background 80 73 69
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		list_unselected {
+			base 235 219 178
+			background 40 40 40
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 184 187 38
+			emphasis_3 211 134 155
+		}
+		frame_selected {
+			base 184 187 38
+			background 0
+			emphasis_0 254 128 25
+			emphasis_1 142 192 124
+			emphasis_2 211 134 155
+			emphasis_3 0
+		}
+		frame_highlight {
+			base 254 128 25
+			background 0
+			emphasis_0 211 134 155
+			emphasis_1 254 128 25
+			emphasis_2 254 128 25
+			emphasis_3 254 128 25
+		}
+		exit_code_success {
+			base 184 187 38
+			background 0
+			emphasis_0 142 192 124
+			emphasis_1 40 40 40
+			emphasis_2 211 134 155
+			emphasis_3 131 165 152
+		}
+		exit_code_error {
+			base 251 73 52
+			background 0
+			emphasis_0 250 189 47
+			emphasis_1 0
+			emphasis_2 0
+			emphasis_3 0
+		}
+		multiplayer_user_colors {
+			player_1 211 134 155
+			player_2 131 165 152
+			player_3 0
+			player_4 250 189 47
+			player_5 142 192 124
+			player_6 0
+			player_7 251 73 52
+			player_8 0
+			player_9 0
+			player_10 0
+		}
+	}
+}

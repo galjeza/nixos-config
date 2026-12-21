@@ -21,7 +21,7 @@
   desktopURL,
 }:
 let
-  model = "qwen3.6-abliterated-coding:latest";
+  model = "qwen4-abliterated-coding:latest";
   context = 65536; # must match OLLAMA_CONTEXT_LENGTH in system/ollama.nix (see why there)
   # Max completion tokens per reply (opencode's limit.output + Qwen Code's
   # samplingParams.max_tokens). Raised 16384 -> 32768 because single replies that
@@ -38,7 +38,7 @@ let
 
   opencodeModel = where: {
     ${model} = {
-      name = "Qwen3.6 Abliterated Coding (${where})";
+      name = "Qwen4 Abliterated Coding (${where})";
       tools = true;
       limit = { inherit context output; };
     };
@@ -54,7 +54,7 @@ let
       map
         (where: {
           id = model;
-          name = "Qwen3.6 Abliterated Coding (${where})";
+          name = "Qwen4 Abliterated Coding (${where})";
           envKey = "OLLAMA_API_KEY";
           baseUrl = "${machines.${where}}/v1";
           generationConfig = {

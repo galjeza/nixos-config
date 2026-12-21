@@ -314,6 +314,7 @@ now(function()
 		"https://github.com/bluz71/vim-moonfly-colors",
 		"https://github.com/EdenEast/nightfox.nvim",
 		"https://github.com/nyoom-engineering/oxocarbon.nvim",
+		"https://github.com/morhetz/gruvbox",
 		"https://github.com/sainnhe/gruvbox-material",
 		"https://github.com/rebelot/kanagawa.nvim",
 		{ src = "https://github.com/rose-pine/neovim", name = "rose-pine" },
@@ -324,17 +325,45 @@ now(function()
 	-- Default on startup; try others live with `:colorscheme <name>`.
 	-- Nightfox ships: `nightfox`, `carbonfox`, `duskfox`, `nordfox`, `terafox`,
 	-- `dayfox` and `dawnfox` (light).
-	-- Oxocarbon and gruvbox-material pick their dark or light palette from
-	-- 'background', so set it first. gruvbox-material's variant is read from
-	-- these globals when the scheme loads: hard background with the material
-	-- foreground, to match 'theme.nix'. Kanagawa names its variant in the
-	-- scheme: `kanagawa-wave` (the 'theme.nix' palette), `-dragon`, `-lotus`.
+	-- Oxocarbon, gruvbox and gruvbox-material pick their dark or light palette
+	-- from 'background', so set it first. The original gruvbox (morhetz) reads
+	-- its contrast from `gruvbox_contrast_dark`: `medium` gives the dark0 282828
+	-- background 'theme.nix' uses (`soft`/`hard` are the other two). gruvbox-
+	-- material's variant is read from its own globals when the scheme loads:
+	-- hard background with the material foreground, to match 'theme.nix'.
+	-- Kanagawa names its variant in the scheme: `kanagawa-wave` (the 'theme.nix'
+	-- palette), `-dragon`, `-lotus`.
 	-- `solarized-dark` is not a plugin: it lives in 'nvim/colors/' and is built
 	-- with 'mini.base16'. Rosé Pine's repo is plainly `neovim`, hence the
 	-- `name`; its scheme names the variant: `rose-pine-main` (the 'theme.nix'
 	-- palette), `-moon`, `-dawn` (light).
 	vim.o.background = "dark"
+	vim.g.gruvbox_contrast_dark = "medium"
 	vim.g.gruvbox_material_background = "hard"
 	vim.g.gruvbox_material_foreground = "material"
-	vim.cmd("colorscheme rose-pine-main")
+	vim.cmd("colorscheme gruvbox")
+
+	-- Transparent background, to match foot's `alpha` ('modules/home/foot.nix').
+	-- foot only makes *default-background* cells translucent; a loaded
+	-- colorscheme paints Normal with an explicit bg, so without this nvim stays
+	-- opaque while the shell around it is see-through. Clearing the bg on the
+	-- editor area (not floats/menus/statusline, which stay solid and readable)
+	-- lets the terminal show through. `:highlight ... guibg=NONE` touches only
+	-- the background, keeping each group's fg; redone on ColorScheme because
+	-- loading a theme resets the groups.
+	local transparent_bg = function()
+		for _, g in ipairs({
+			"Normal",
+			"NormalNC",
+			"SignColumn",
+			"LineNr",
+			"FoldColumn",
+			"EndOfBuffer",
+			"NonText",
+		}) do
+			vim.cmd("highlight " .. g .. " guibg=NONE ctermbg=NONE")
+		end
+	end
+	transparent_bg()
+	Config.new_autocmd("ColorScheme", nil, transparent_bg, "Transparent background (foot alpha)")
 end)

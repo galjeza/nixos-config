@@ -183,6 +183,54 @@ let
       };
     };
 
+    # gruvbox (the original) — https://github.com/morhetz/gruvbox
+    # The dark variant at `medium` contrast (set in nvim/plugin/40_plugins.lua),
+    # so bg is dark0 282828. Hexes are gruvbox's own palette names: dark0/dark1/
+    # dark2, light1/light2, gray. The terminal block is gruvbox's canonical
+    # 16-colour dark palette verbatim (color0 = dark0, the bright slots are the
+    # vivid accents, bright white = light1). Departures from upstream:
+    #  - `muted` is light4/gray a89984 (the fg4 grey), not the dimmer comment
+    #    gray 928374: muted paints unfocused titles and must stay readable on
+    #    `surface`.
+    #  - The accent slots (`blue`/`gold`/`red`/`green`) take the *bright* gruvbox
+    #    variants, as those are the vivid colours used for focus and the prompt.
+    gruvbox = {
+      bg = "282828";
+      surface = "3c3836";
+      fg = "ebdbb2";
+      muted = "a89984";
+      blue = "83a598";
+      gold = "fabd2f";
+      red = "fb4934";
+      green = "b8bb26";
+
+      terminal = {
+        background = "282828";
+        foreground = "ebdbb2";
+
+        regular0 = "282828";
+        regular1 = "cc241d";
+        regular2 = "98971a";
+        regular3 = "d79921";
+        regular4 = "458588";
+        regular5 = "b16286";
+        regular6 = "689d6a";
+        regular7 = "a89984";
+
+        bright0 = "928374";
+        bright1 = "fb4934";
+        bright2 = "b8bb26";
+        bright3 = "fabd2f";
+        bright4 = "83a598";
+        bright5 = "d3869b";
+        bright6 = "8ec07c";
+        bright7 = "ebdbb2";
+
+        cursor = "282828 ebdbb2";
+        selection-background = "504945";
+        selection-foreground = "ebdbb2";
+      };
+    };
     # gruvbox-material — https://github.com/sainnhe/gruvbox-material
     # The dark variant with the `hard` background and the default `material`
     # foreground (both set explicitly in nvim/plugin/40_plugins.lua). Hexes are
@@ -292,10 +340,6 @@ let
       gold = "b58900";
       red = "dc322f";
       green = "859900";
-      # The sway bar's focused workspace takes the terminal's bright blue
-      # ('sway.nix'), but solarized's bright slots are greys, so it is pinned
-      # to solarized's blue here.
-      workspace = "268bd2";
 
       terminal = {
         background = "002b36";
@@ -458,9 +502,9 @@ let
   };
 
   # ── The one switch ──────────────────────────────────────────────────────────
-  # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox-material" | "kanagawa"
-  # | "solarized-dark" | "rose-pine" | "nightfox" | "carbonfox"
-  active = "rose-pine";
+  # "vague" | "moonfly" | "duskfox" | "oxocarbon" | "gruvbox" | "gruvbox-material"
+  # | "kanagawa" | "solarized-dark" | "rose-pine" | "nightfox" | "carbonfox"
+  active = "gruvbox";
 
   # Monospace family for every chrome that renders text: foot, the sway bar
   # and window titles, mako and fontconfig's default monospace. Its package

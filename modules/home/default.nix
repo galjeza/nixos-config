@@ -11,6 +11,7 @@
     ./gh.nix
     ./git.nix
     ./gtk.nix
+    ./hermes.nix
     ./lazygit.nix
     ./linear-worker.nix
     ./llm-clients.nix
@@ -91,6 +92,20 @@
   # user-specific packages (things only you need, not system-wide)
   home.packages = with pkgs; [
     fastfetch
+    sparrow # Bitcoin wallet
+    # multicoin wallet (unfree). nixpkgs' rpath has no libglvnd, so Chromium's
+    # GPU process can't dlopen libEGL.so.1 and dies on every start, leaving a
+    # windowless browser process that then blocks relaunches ("Another
+    # instance of Exodus is already running"). The dlopen happens inside the
+    # bundled ANGLE libs, and a DT_RUNPATH only covers its own object's
+    # lookups, so they need the path too — on Exodus alone it does nothing.
+    (exodus.overrideAttrs (old: {
+      postFixup = (old.postFixup or "") + ''
+        for f in $out/Exodus $out/libEGL.so $out/libGLESv2.so; do
+          patchelf --add-rpath ${lib.makeLibraryPath [ libglvnd ]} "$f"
+        done
+      '';
+    }))
     wdisplays
     nixfmt # nix formatter (wired into conform for .nix + nixd LSP)
     stylua

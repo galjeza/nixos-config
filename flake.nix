@@ -15,6 +15,12 @@
     };
 
     neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay";
+
+    # Hermes Agent (Nous Research) — the `hermes` CLI and the Hermes Desktop
+    # Electron app, from upstream's own flake + home-manager module (see
+    # modules/home/hermes.nix). nixpkgs is deliberately NOT followed: the
+    # flake pins fixed-output hashes (pnpm deps) against its own nixpkgs.
+    hermes-agent.url = "github:NousResearch/hermes-agent";
   };
 
   # outputs is what this flake produces - one NixOS system per host, plus the
@@ -24,6 +30,7 @@
       nixpkgs,
       home-manager,
       neovim-nightly-overlay,
+      hermes-agent,
       ...
     }:
     let
@@ -35,6 +42,7 @@
         useUserPackages = true;
         users.galjeza = import ./modules/home/default.nix;
         backupFileExtension = "bak";
+        sharedModules = [ hermes-agent.homeManagerModules.default ];
       };
 
       neovimNightlyModule = {

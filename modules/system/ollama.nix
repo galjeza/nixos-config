@@ -13,13 +13,15 @@
 # GPUs unless OLLAMA_IGPU_ENABLE=1, so without a discrete card it runs on the
 # CPU.
 #
-# ONE set of weights, two names. We pull huihui_ai/Qwen3.6-abliterated:35b-a3b
-# — Qwen3.6 (a MoE with ~3B active parameters, so usable even on 8 GB of VRAM)
-# with its refusals abliterated, tagged for the tool calling opencode's agent
-# loop needs. From it, ollama-create-coding.service builds
-# `qwen3.6-abliterated-coding`, the SAME weights with coding-tuned sampling
-# (see the Modelfile in ./ollama/). That derived model is what opencode uses;
-# it shares the base's 24 GB weight blob on disk, so keeping both costs nothing.
+# ONE set of weights, two names. We pull huihui_ai/Qwen4-abliterated at
+# 35b-a3b-UD-Q4_K_M — Qwen4-35B-A3B (a MoE with ~3B active parameters, so usable
+# even on 8 GB of VRAM; replaced Qwen3.6-35B-A3B on 2026-12-21) with its refusals
+# abliterated by huihui-ai, Unsloth's Q4_K_M quant. It is 36 GB, not ~20: Qwen4
+# adds a 20B-parameter n-gram embedding table that is looked up, not computed,
+# so it costs RAM but no speed. From it, ollama-create-coding.service builds
+# `qwen4-abliterated-coding`, the SAME weights with our sampling and batch
+# settings (see the Modelfile in ./ollama/). That derived model is what opencode
+# uses; it shares the base's weight blob on disk, so keeping both costs nothing.
 # The VRAM/RAM split needs no setting: Ollama leaves -ngl unset, and its bundled
 # llama-server's `--fit` (default on) keeps the attention/dense weights and KV
 # cache in VRAM and spills MoE expert weights to system RAM until it fits.
@@ -31,14 +33,15 @@
   services.ollama = {
     enable = true;
     package = pkgs.ollama-vulkan;
-    loadModels = [ "huihui_ai/Qwen3.6-abliterated:35b-a3b" ];
+    loadModels = [ "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M" ];
     environmentVariables = {
       # Ollama's default context is too small for opencode, whose system prompt
-      # and tool definitions alone use ~10k tokens. Only 10 of the model's 42
-      # layers keep a KV cache (the rest are linear-attention), so 64k at q8_0
-      # is ~0.68 GB of VRAM. The model goes to 256k, but two things cap us at
-      # 64k: (1) the laptop's 8 GB GPU OOMs on the attention compute buffer once
-      # a conversation passes ~90k tokens (vk ErrorOutOfDeviceMemory → opencode
+      # and tool definitions alone use ~10k tokens. Only 10 of the model's 40
+      # layers keep a KV cache (the rest are Gated DeltaNet linear attention), so
+      # 64k at q8_0 is well under 1 GB of VRAM. The model goes to 1M, but two
+      # things capped us at 64k (measured on Qwen3.6, same size and layout):
+      # (1) the laptop's 8 GB GPU OOMed on the attention compute buffer once
+      # a conversation passed ~90k tokens (vk ErrorOutOfDeviceMemory → opencode
       # "stream ended without finish_reason"); (2) prefill runs at ~170-225
       # tok/s with the experts in RAM, so a full 256k would take ~20-25 min.
       # 64k is plenty for coding and keeps turns usable on both hosts. Must
@@ -60,7 +63,7 @@
   # it re-asserts the model on every boot/rebuild. `ollama create` only writes a
   # small manifest over the shared blob, so it is fast and adds no disk.
   systemd.services.ollama-create-coding = {
-    description = "Build the qwen3.6-abliterated-coding Ollama model from its Modelfile";
+    description = "Build the qwen4-abliterated-coding Ollama model from its Modelfile";
     wantedBy = [ "multi-user.target" ];
     after = [
       "ollama.service"
@@ -84,8 +87,8 @@
         ${pkgs.curl}/bin/curl -sf http://127.0.0.1:11434/api/version >/dev/null && break
         sleep 1
       done
-      exec ${config.services.ollama.package}/bin/ollama create qwen3.6-abliterated-coding \
-        -f ${./ollama/qwen3.6-abliterated-coding.Modelfile}
+      exec ${config.services.ollama.package}/bin/ollama create qwen4-abliterated-coding \
+        -f ${./ollama/qwen4-abliterated-coding.Modelfile}
     '';
   };
 }

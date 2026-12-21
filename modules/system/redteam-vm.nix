@@ -156,6 +156,185 @@ let
   };
   opencodeConfig = pkgs.writeText "opencode.json" (builtins.toJSON llmClients.opencodeConfig);
 
+  # ── Strix LLM backend: a pool of DeepSeek-V4.1-Flash accounts ───────────────
+  # Strix uses ONE model only — DeepSeek-V4.1-Flash — pooled across however many
+  # subscriptions you own, on TWO providers that both serve it over a plain
+  # OpenAI chat/completions endpoint:
+  #   • OpenCode Go  (OPENCODE_API_KEY_*)    base https://opencode.ai/inference/go/openai/v1
+  #   • CommandCode  (COMMANDCODE_API_KEY_*) base https://api.commandcode.ai/provider/v1
+  # Per-account caps are the throttle, so the way to scale is more accounts, not a
+  # bigger model list. A local LiteLLM proxy (the standard tool for juggling
+  # multiple API keys) fronts them all under one `deepseek` group: it round-robins
+  # requests across every key and, when one returns HTTP 429 (usage-limit / rate
+  # limit), cools it down and fails the request over to the others — all mid-scan,
+  # no restart. Strix just points at the proxy; it never sees the individual keys.
+  #
+  # Both providers are generic `openai/` deployments (Bearer auth + a per-account
+  # session header: x-opencode-session for OpenCode, CommandCode-Session-Id for
+  # CommandCode), so there is no dependency on any LiteLLM provider plugin. Their
+  # upstream model ids differ (deepseek-v4.1-flash vs deepseek/deepseek-v4.1-flash).
+  # Loopback only (127.0.0.1), so no killswitch/firewall change; the upstream calls
+  # still egress through Mullvad like all VM traffic.
+  strixPoolPort = 4000;
+  # LiteLLM 1.108.0 REFUSES TO START without a master key, and rejects a *weak* one
+  # (short/guessable → it falls through to the virtual-key DB path and 401s every
+  # request with `token_not_found_in_db`). So this must be a strong token, passed via
+  # the authoritative LITELLM_MASTER_KEY env var (not general_settings.master_key).
+  # It is NOT a real secret — the proxy binds 127.0.0.1 only in a disposable
+  # single-user VM and guards nothing external (provider keys live in secrets/env) —
+  # so a fixed literal in the repo is fine; it just has to match on both ends.
+  strixPoolKey = "sk-strixpool-f6ec8dae33c15529cb1085e5cd5d486a19cc39c7ef735997d53182c5f9936961";
+  litellmProxyEnv = pkgs.python3.withPackages (
+    ps: [ ps.litellm ] ++ ps.litellm.optional-dependencies.proxy
+  );
+  # Launcher: build the router config from whatever OPENCODE_API_KEY_* and
+  # COMMANDCODE_API_KEY_* are in the secrets env (one pooled deployment each — keys
+  # referenced as os.environ/… so they never land in the config file), then run the
+  # proxy. Add an account by adding one `export OPENCODE_API_KEY_C=…` (or
+  # `export COMMANDCODE_API_KEY_A=…`) line to the host's
+  # ~/.config/redteam/secrets/env and restarting strix-llm-pool.
+  strixLlmPool = pkgs.writeShellApplication {
+    name = "strix-llm-pool";
+    runtimeInputs = [
+      pkgs.coreutils
+      litellmProxyEnv
+    ];
+    text = ''
+      if [ -r /run/ops-secrets/env ]; then
+        # shellcheck disable=SC1091
+        . /run/ops-secrets/env
+      fi
+      cfg="$(mktemp --tmpdir strix-pool.XXXXXX.yaml)"
+      trap 'rm -f "$cfg"' EXIT
+      # Emit one pooled deployment. Args: $1=env-var-name holding the key,
+      # $2=api_base, $3=model-id sent upstream, $4=per-deployment session-header
+      # name. The key is referenced as os.environ/<name> so it never lands in the
+      # file; a fresh UUID session id is minted per deployment.
+      emit_deploy() {
+        local sess
+        sess="$(cat /proc/sys/kernel/random/uuid)"
+        printf '  - model_name: deepseek\n'
+        printf '    litellm_params:\n'
+        printf '      model: openai/%s\n' "$3"
+        printf '      api_base: %s\n' "$2"
+        printf '      api_key: os.environ/%s\n' "$1"
+        printf '      extra_headers:\n'
+        printf '        %s: "%s"\n' "$4" "$sess"
+        printf '        User-Agent: strix-agent\n'
+      }
+      n=0
+      {
+        echo 'model_list:'
+        # Enumerate keys with bash prefix-expansion (''${!PREFIX@}) — sorted, and
+        # it excludes the bare OPENCODE_API_KEY (different prefix). NB: this nixpkgs
+        # bash has no `compgen` builtin, so do not reach for it here.
+        # OpenCode-Go accounts (OPENCODE_API_KEY_*): opencode.ai Go endpoint,
+        # model id deepseek-v4.1-flash, x-opencode-session header.
+        for v in "''${!OPENCODE_API_KEY_@}"; do
+          [ -n "''${!v:-}" ] || continue
+          emit_deploy "$v" 'https://opencode.ai/inference/go/openai/v1' 'deepseek-v4.1-flash' 'x-opencode-session'
+          n=$((n + 1))
+        done
+        # CommandCode accounts (COMMANDCODE_API_KEY_*): api.commandcode.ai Provider
+        # API, model id deepseek/deepseek-v4.1-flash, CommandCode-Session-Id header.
+        for v in "''${!COMMANDCODE_API_KEY_@}"; do
+          [ -n "''${!v:-}" ] || continue
+          emit_deploy "$v" 'https://api.commandcode.ai/provider/v1' 'deepseek/deepseek-v4.1-flash' 'CommandCode-Session-Id'
+          n=$((n + 1))
+        done
+        printf 'router_settings:\n'
+        printf '  routing_strategy: simple-shuffle\n'
+        printf '  num_retries: 3\n'
+        printf '  allowed_fails: 1\n'
+        printf '  cooldown_time: 300\n'
+        printf 'litellm_settings:\n'
+        printf '  drop_params: true\n'
+        printf '  telemetry: false\n'
+        # No general_settings.master_key: the proxy binds 127.0.0.1 only, inside a
+        # single-user disposable VM, and Docker sandbox containers reach the VM
+        # host via the bridge gateway, never its loopback — so proxy auth buys
+        # nothing here. Setting master_key put LiteLLM 1.108.0 on the virtual-key
+        # DB-lookup path and it rejected the key (token_not_found_in_db / 401), so
+        # it is deliberately omitted → open on loopback, any client key accepted.
+      } >"$cfg"
+      if [ "$n" -eq 0 ]; then
+        echo "strix-llm-pool: no OPENCODE_API_KEY_*/COMMANDCODE_API_KEY_* in /run/ops-secrets/env — nothing to pool." >&2
+        exit 1
+      fi
+      echo "strix-llm-pool: pooling $n DeepSeek-V4.1-Flash account(s) on 127.0.0.1:${toString strixPoolPort}" >&2
+      exec litellm --config "$cfg" --host 127.0.0.1 --port ${toString strixPoolPort} --num_workers 1
+    '';
+  };
+
+  # `llm-usage` — show per-account usage/limits for every pooled subscription.
+  # OpenCode Go exposes GET https://opencode.ai/zen/go/v1/usage (Bearer key) →
+  # rolling(5h)/weekly/monthly percent + status + reset times; we print and flag
+  # any capped window. CommandCode has NO usage route on its provider API (all
+  # 404) — usage is Studio-UI-only — so we just confirm each key is live via
+  # /models and point at the dashboard. Reads the same keys the pool does, from
+  # the secrets share; queries egress through Mullvad like all VM traffic.
+  llmUsage = pkgs.writeShellApplication {
+    name = "llm-usage";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.curl
+      pkgs.jq
+    ];
+    text = ''
+      if [ -r /run/ops-secrets/env ]; then
+        # shellcheck disable=SC1091
+        . /run/ops-secrets/env
+      fi
+      now="$(date -u '+%Y-%m-%d %H:%M UTC')"
+      printf '\n  LLM pool usage — DeepSeek-V4.1-Flash   (%s)\n\n' "$now"
+
+      printf '  OpenCode Go\n'
+      oc_any=0
+      for v in "''${!OPENCODE_API_KEY_@}"; do
+        [ -n "''${!v:-}" ] || continue
+        oc_any=1
+        label="''${v##*_}"
+        tmp="$(mktemp)"
+        code="$(curl -sS -o "$tmp" -w '%{http_code}' --max-time 20 \
+          https://opencode.ai/zen/go/v1/usage -H "Authorization: Bearer ''${!v}" 2>/dev/null || echo 000)"
+        if [ "$code" = 200 ]; then
+          jq -r --arg l "$label" '
+            .usage as $u |
+            [{n:"5h",w:$u.rolling},{n:"week",w:$u.weekly},{n:"month",w:$u.monthly}] as $ws |
+            ($ws | map(select(.w.status=="rate-limited" or ((.w.percent // 0) >= 100)))) as $cap |
+            "    \($l)   5h \($u.rolling.percent)%   week \($u.weekly.percent)%   month \($u.monthly.percent)%   " +
+            (if ($cap|length) > 0
+             then "CAPPED: \($cap|map(.n)|join(",")) (soonest reset \($cap|map(.w.resetsAt)|min|.[5:16]|sub("T";" ")) UTC)"
+             else "ok (month resets \($u.monthly.resetsAt[5:16]|sub("T";" ")) UTC)" end)
+          ' "$tmp" 2>/dev/null || printf '    %s   ? parse error\n' "$label"
+        elif [ "$code" = 401 ] || [ "$code" = 403 ]; then
+          printf '    %s   key rejected (HTTP %s)\n' "$label" "$code"
+        else
+          printf '    %s   error (HTTP %s)\n' "$label" "$code"
+        fi
+        rm -f "$tmp"
+      done
+      [ "$oc_any" = 1 ] || printf '    (none configured)\n'
+
+      printf '\n  CommandCode   (usage not exposed via API — see Studio: https://commandcode.ai)\n'
+      cc_any=0
+      for v in "''${!COMMANDCODE_API_KEY_@}"; do
+        [ -n "''${!v:-}" ] || continue
+        cc_any=1
+        label="''${v##*_}"
+        code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 \
+          https://api.commandcode.ai/provider/v1/models -H "Authorization: Bearer ''${!v}" 2>/dev/null || echo 000)"
+        if [ "$code" = 200 ]; then
+          printf '    %s   key live\n' "$label"
+        else
+          printf '    %s   key check failed (HTTP %s)\n' "$label" "$code"
+        fi
+      done
+      [ "$cc_any" = 1 ] || printf '    (none configured)\n'
+      printf '\n'
+    '';
+  };
+
   # `opcheck` — fail-closed preflight. Refuses to say OK unless the VM is
   # provably locked to the tunnel RIGHT NOW. The strix() wrapper gates on it.
   preflight = pkgs.writeShellApplication {
@@ -724,6 +903,7 @@ in
   # Confirmation + manual exit control.
   environment.systemPackages = with pkgs; [
     preflight # `opcheck` — fail-closed preflight before you operate
+    llmUsage # `llm-usage` — per-account usage/limits for every pooled subscription
     vpnRelay # `vpn-relay [cc]` — change the Mullvad exit (alias: `vpnrelay`)
     # --- rotating-exit IP (no-reconnect rotation via per-relay SOCKS) ---
     euRelaySocks # `eu-relay-socks` — list EU relay SOCKS hostnames (debug helper)
@@ -746,14 +926,14 @@ in
     # needs vim.pack, which only exists on 0.13+.
     git
     ripgrep
-    fzf # the strix() model picker (and general fuzzy selection)
+    fzf # general fuzzy selection
     python3
     uv # Strix installs with `uv tool install strix-agent`
     opencode # AI coding agent. Providers: the built-in `zai-coding-plan`
     # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below),
     # `opencode-go` (DeepSeek-V4.1-Flash etc. on account A — OPENCODE_API_KEY is
     # surfaced from OPENCODE_API_KEY_A in interactiveShellInit below), and
-    # `ollama` / `ollama-desktop` (qwen3.6-abliterated-coding on the laptop's or
+    # `ollama` / `ollama-desktop` (qwen4-abliterated-coding on the laptop's or
     # the desktop's Ollama, via host-side guestfwds — see opencodeConfig).
     llmClients.qwen-code # `qwen` — Qwen Code, same two Ollama models as opencode
     # (shared settings baked into the wrapper; see ../llm-clients.nix).
@@ -858,6 +1038,54 @@ in
     '';
   };
 
+  # ── Strix LLM pool (LiteLLM proxy over the OpenCode-Go accounts) ─────────────
+  # Fronts every OPENCODE_API_KEY_* as one DeepSeek-V4.1-Flash pool on loopback
+  # :${toString strixPoolPort}, round-robining + failing a usage-capped (429)
+  # account over to the rest (see strixLlmPool in the let block). The strix()
+  # wrapper points here and refuses to launch if it's down. Runs as root so it
+  # can always read the 9p secrets mount; listens on 127.0.0.1 only. Upstream
+  # opencode.ai calls egress through Mullvad with everything else — if the tunnel
+  # is down they fail closed, so a scan can't leak around the killswitch via the
+  # proxy. LITELLM_LOCAL_MODEL_COST_MAP skips LiteLLM's startup cost-map fetch.
+  systemd.services.strix-llm-pool = {
+    description = "LiteLLM proxy pooling OpenCode-Go keys for Strix (loopback 127.0.0.1:${toString strixPoolPort})";
+    after = [
+      "mullvad-setup.service"
+      "network-online.target"
+    ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    environment = {
+      HOME = "/root";
+      LITELLM_LOCAL_MODEL_COST_MAP = "True";
+      SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+      # Strong master key (LiteLLM refuses to start without one / rejects weak ones);
+      # the strix() wrapper sends this same value as LLM_API_KEY. Loopback-only token.
+      LITELLM_MASTER_KEY = strixPoolKey;
+    };
+    serviceConfig = {
+      # Free the pool port before starting: a live upgrade can leave an orphaned
+      # litellm worker holding :${toString strixPoolPort} (its cmdline has no
+      # "litellm", so pkill -f misses it), and litellm then silently binds a RANDOM
+      # port while the stale old-key instance keeps answering on :${toString strixPoolPort}
+      # → Strix gets 401. Kill whatever holds the port, by PID (name-agnostic).
+      # Always exits 0 so it never blocks startup (nothing to kill on a clean boot).
+      ExecStartPre = pkgs.writeShellScript "strix-llm-pool-free-port" ''
+        for pid in $(${pkgs.iproute2}/bin/ss -ltnpH 2>/dev/null \
+          | ${pkgs.gnugrep}/bin/grep '127.0.0.1:${toString strixPoolPort}' \
+          | ${pkgs.gnugrep}/bin/grep -oE 'pid=[0-9]+' \
+          | ${pkgs.coreutils}/bin/cut -d= -f2 \
+          | ${pkgs.coreutils}/bin/sort -u); do
+          kill -9 "$pid" 2>/dev/null || true
+        done
+        exit 0
+      '';
+      ExecStart = lib.getExe strixLlmPool;
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
+
   # ── Shared neovim config ────────────────────────────────────────────────────
   # Install the repo's nvim/ config (the SAME one the laptop/desktop run) into
   # the operator's home on first boot, as a WRITABLE copy. It can't be a store
@@ -959,6 +1187,32 @@ in
     Run it twice: `mullvad_exit_ip` must be true and the `ip` should differ.
   '';
 
+  # Access-focus doctrine, injected as --instruction-file by the strix() wrapper
+  # (default on; see the wrapper for the override/STRIX_FOCUS=0 escape hatch).
+  # Steers budget toward findings that gain real access and away from cataloguing
+  # low-severity web noise. It does NOT mute low-sev findings — Strix's
+  # severity_calibration/counterevidence skills still record them, downgraded —
+  # it stops the agent *chasing, chaining and writing PoCs* for them.
+  environment.etc."strix/access-focus.md".text = ''
+    # Focus: spend budget on real access, not low-severity noise
+
+    What matters is whether an attacker can gain real access to the application,
+    its data, or its infrastructure, or cross a trust boundary inside it. Spend
+    the engagement there — RCE, auth bypass, privilege escalation, broken access
+    control / IDOR, injection reaching data or execution, SSRF to
+    internal/metadata/credentials, exposed secrets, and business-logic flaws
+    yielding money, data, or account takeover. One genuine access or
+    data-compromise finding is worth more than a long list of hygiene nits.
+
+    Don't spend turns chasing or building PoCs for low-severity web hygiene —
+    missing/weak headers, cookie flags, clickjacking, reflected or self XSS,
+    open redirect, rate-limit gaps, TLS nits, low-value CSRF. Note each in one
+    line and move on. Information disclosure (verbose errors, version or user
+    enumeration) is intel, not a finding on its own — use it to reach the access
+    bugs above. Only PoC something below medium when it's a proven link in a
+    chain to real access.
+  '';
+
   # proxychains config for host tools that ignore ALL_PROXY (used by `rot`/`rotsh`
   # via `proxychains4 -q`). Points at the local rotator; proxy_dns resolves at the
   # exit so lookups don't sidestep the rotation.
@@ -984,14 +1238,16 @@ in
     "L+ /home/operator/.config/opencode/opencode.json - - - - ${opencodeConfig}"
   ];
 
-  # The `strix` wrapper (Strix runs only in this VM; the host has none): a
-  # provider selector (STRIX_PROVIDER, default opencode/DeepSeek; STRIX_ACCOUNT
-  # a|b for the pooled OpenCode subs; STRIX_MODEL for either provider's model) —
-  # with an fzf model picker (like OpenCode's /models) shown when you run `strix`
-  # on a tty with nothing pinned (STRIX_PICK=0 to skip) — a throwaway per-run
-  # config copy (keeps the shared key pristine), the Caido
-  # patch on PYTHONPATH, and — unique to the VM — a fail-closed `opcheck` gate so
-  # a scan never launches unless egress is confirmed on the Mullvad tunnel.
+  # The `strix` wrapper (Strix runs only in this VM; the host has none). One
+  # model, one backend, by request: DeepSeek-V4.1-Flash on OpenCode Go, served by
+  # the local strix-llm-pool proxy (loopback :${toString strixPoolPort}) that
+  # pools every OpenCode-Go account and fails a usage-capped one over to the rest
+  # (see strixLlmPool / systemd.services.strix-llm-pool). No provider selector, no
+  # model picker, no per-account switch — add capacity by adding keys to the
+  # secrets env, not models here. The wrapper also makes a throwaway per-run
+  # config copy (keeps the shared key pristine), puts the Caido patch on
+  # PYTHONPATH, and — unique to the VM — gates on a fail-closed `opcheck` so a scan
+  # never launches unless egress is confirmed on the Mullvad tunnel.
   environment.interactiveShellInit = ''
     # Say so at login when mullvad-setup failed (no account login): otherwise
     # the box just looks broken, with every connection blocked by the lockdown.
@@ -1001,24 +1257,29 @@ in
       echo "         Fix the number on the host, then: sudo systemctl restart mullvad-setup" >&2
     fi
     export PATH="$HOME/.local/bin:$PATH" # uv tool install lands here
-    # Provider keys (ZAI_API_KEY / OPENCODE_API_KEY) + any other strix env come
-    # from the host secrets mount, so the strix() child inherits them exactly
-    # like the laptop does from ~/.config/secrets/env. The file holds lines like
-    # `export ZAI_API_KEY=...` / `export OPENCODE_API_KEY=...`.
+    # Secrets from the host mount (OPENCODE_API_KEY_A/_B/… — the pool, read by the
+    # strix-llm-pool service — plus any other env). Sourced here so the `opencode`
+    # CLI and any manual tooling in the shell see them too; strix() itself no
+    # longer touches the keys (the pool proxy holds them).
     [ -r /run/ops-secrets/env ] && . /run/ops-secrets/env
-    # opencode (the AI coding agent — the `opencode` command, NOT strix) -> the
-    # opencode-go provider (DeepSeek-V4.1-Flash & co) on ACCOUNT A. models.dev's
-    # `opencode`/`opencode-go` providers both read OPENCODE_API_KEY, but the
-    # secrets env only defines the per-account OPENCODE_API_KEY_A/_B (the strix
-    # pool), so surface account A's key as the bare OPENCODE_API_KEY opencode
-    # looks for. Account b stays reachable by strix via STRIX_ACCOUNT=b, and the
-    # strix() wrapper sets its own OPENCODE_API_KEY inline, so this global export
-    # never changes strix's behaviour. Mirrors the laptop's opencode-go auth.
+    # opencode (the AI coding agent — the `opencode` command, NOT strix) reads the
+    # bare OPENCODE_API_KEY; the secrets env only defines the per-account
+    # OPENCODE_API_KEY_A/_B, so surface account A's key under the name opencode
+    # expects. strix() ignores this (it talks to the pool proxy, not opencode.ai
+    # directly), so changing it never affects a scan.
     export OPENCODE_API_KEY="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}"
 
     # Where Strix looks for custom skills (the ip_rotation skill lives here). The
     # strix() wrapper force-loads it, since Strix doesn't auto-load custom skills.
     export STRIX_SKILLS_DIR="/etc/strix/skills"
+
+    # Give each sandbox command 300s instead of Strix's stock 120s: long tools
+    # (nmap, ffuf, fuzzing) were being killed at 2 min, which blinds the agent to
+    # whatever they'd have found. 300 is upstream's own recommended value. Default-
+    # assigned, so the secrets `env` or an inline `STRIX_SANDBOX_EXECUTION_TIMEOUT=…
+    # strix …` still overrides it; the strix() child inherits it from this shell.
+    : "''${STRIX_SANDBOX_EXECUTION_TIMEOUT:=300}"
+    export STRIX_SANDBOX_EXECUTION_TIMEOUT
 
     # ── Rotating-exit helpers for YOUR manual tools ───────────────────────────
     # `rot <cmd>` runs one command through the local rotating SOCKS proxy (a fresh
@@ -1040,45 +1301,6 @@ in
           "''${SHELL:-/run/current-system/sw/bin/bash}"
     }
 
-    # Fuzzy model picker for strix() — mirrors OpenCode's /models. Prints the
-    # chosen "<provider> <model>" to stdout (fzf's UI goes to /dev/tty, so this
-    # is safe inside $(...)). Lists every model the `opencode_go/` route serves
-    # (the `-free` ones the OpenCode Go sub includes, plus the paid ones) and the
-    # z.ai GLM coding-plan models (a separate route in the wrapper). `opencode
-    # models` populates/reads its own cache; if it's empty the z.ai lines still
-    # give a non-empty menu. (awk ignores the leading indent on the zai lines.)
-    _strix_pick() {
-      # Human labels for the two OpenCode accounts, so the picker can show WHOSE
-      # usage each row burns. The gateway doesn't expose the account email to the
-      # API key (no /me endpoint), so set these in the secrets `env` if you want
-      # something recognisable shown — e.g.
-      #   export OPENCODE_LABEL_A="work@example.com"
-      #   export OPENCODE_LABEL_B="personal@example.com"
-      # Otherwise they fall back to "account a" / "account b".
-      local a_lbl b_lbl
-      a_lbl="''${OPENCODE_LABEL_A:-account a}"
-      b_lbl="''${OPENCODE_LABEL_B:-account b}"
-      # One row per (account, model) for OpenCode — the account chooses which
-      # subscription's usage the run bills to — plus account-less rows for zai.
-      # Each line is  <display>TAB<canonical>, where the canonical tail is the
-      # machine form `provider account model` ("-" account when N/A). fzf shows
-      # only the display (--with-nth=1) and the tail is cut back out on select,
-      # so a label containing spaces (an email) can't corrupt the parse.
-      {
-        opencode models 2>/dev/null | sed -n 's#^opencode-go/##p' | while IFS= read -r m; do
-          printf 'opencode  %-24s %s\topencode a %s\n' "$a_lbl" "$m" "$m"
-          printf 'opencode  %-24s %s\topencode b %s\n' "$b_lbl" "$m" "$m"
-        done
-        for m in glm-5.3-flash glm-5.4 glm-5.3; do
-          printf 'zai       %-24s %s\tzai - %s\n' '—' "$m" "$m"
-        done
-      } \
-        | fzf --prompt='strix model > ' --reverse --height=60% \
-              --delimiter='\t' --with-nth=1 \
-              --header='provider · account (whose usage) · model — ESC uses defaults' \
-        | cut -d"$(printf '\t')" -f2
-    }
-
     strix() {
       opcheck || { echo "strix: refusing to launch — egress not confirmed on Mullvad." >&2; return 1; }
       # Strix leaves every finished run's sandbox container behind (Exited), with
@@ -1093,97 +1315,66 @@ in
                 --format '{{.ID}} {{.Image}}' 2>/dev/null \
               | awk '$2 ~ /^ghcr\.io\/usestrix\/strix-sandbox(:|$)/ {print $1}')
       [ -n "$stale" ] && docker rm $stale >/dev/null
-      # Force-load the IP-rotation skill into the root agent (Strix won't auto-load
-      # custom skills). Skip if you pass your own --skills — then add
+      # Force-load the custom IP-rotation skill into the root agent (Strix won't
+      # auto-load custom skills). Skip if you pass your own --skills — then add
       # operator/ip_rotation to your list yourself. Coexists with --instruction*.
+      # NB: only hunter/tool/tech/framework skills + operator/ip_rotation are
+      # loadable via --skills. Strix's internal analysis skills (severity
+      # calibration, counterevidence) are NOT --skills-loadable — the agents
+      # apply them on their own, and the access-focus instruction below reinforces
+      # them. Passing them to --skills makes strix reject the lot and refuse to
+      # launch for EVERY provider (that was the 2026-12-20 breakage — don't).
       case " $* " in
         *" --skills "*|*" --skills="*) : ;;
         *) set -- --skills operator/ip_rotation "$@" ;;
       esac
-      local cfg provider model pp rc sel
-      # Localise the selectors (seeded from the environment) so a pick below
-      # stays in THIS call — a bare assignment would leak into the interactive
-      # shell, and since the picker only runs when provider+model are empty, the
-      # next `strix` (even `--resume`) would then skip it. STRIX_ACCOUNT is
-      # localised for the same reason now that the picker can set it. Not
-      # exported: the wrapper translates provider/model into STRIX_LLM and
-      # account into the key itself; strix never reads them directly.
-      local STRIX_PROVIDER="''${STRIX_PROVIDER:-}" STRIX_MODEL="''${STRIX_MODEL:-}" STRIX_ACCOUNT="''${STRIX_ACCOUNT:-}"
+      # Access-focus doctrine: steer the threat model toward findings that gain
+      # real access (RCE / auth bypass / privesc / IDOR-at-scale / injection-to-
+      # data / SSRF-to-internal / business logic) and away from spending budget
+      # chasing, chaining or writing up reflected-XSS/open-redirect/header noise
+      # (/etc/strix/access-focus.md). Default ON (clients want "can someone get
+      # in", not a weakness catalogue). Suppressed when you supply your own
+      # --instruction/--instruction-file, or set STRIX_FOCUS=0 for a run.
+      case " $* " in
+        *" --instruction "*|*" --instruction="*|*" --instruction-file "*|*" --instruction-file="*) : ;;
+        *) [ "''${STRIX_FOCUS:-1}" != 0 ] && [ -r /etc/strix/access-focus.md ] \
+             && set -- --instruction-file /etc/strix/access-focus.md "$@" ;;
+      esac
+      # Raise the per-agent step budget from Strix's default 500 so deep scans
+      # aren't force-stopped mid-work (one turn = one model response + its tool
+      # round; this is per agent, not the whole run). Pass your own --max-turns to
+      # override. Pairs with the longer sandbox timeout above.
+      case " $* " in
+        *" --max-turns "*|*" --max-turns="*) : ;;
+        *) set -- --max-turns 1000 "$@" ;;
+      esac
+      local cfg pp rc
       pp="/etc/strix/pythonpath''${PYTHONPATH:+:$PYTHONPATH}"
-      # Model picker (like OpenCode's): with nothing pinned and on a terminal,
-      # fuzzy-pick the provider+model for this run. Skip it by setting STRIX_MODEL
-      # / STRIX_PROVIDER (e.g. the parallel per-account runs) or STRIX_PICK=0.
-      if [ -z "''${STRIX_PROVIDER:-}" ] && [ -z "''${STRIX_MODEL:-}" ] \
-         && [ "''${STRIX_PICK:-1}" != 0 ] && [ -t 1 ] \
-         && command -v fzf >/dev/null 2>&1; then
-        local preacct="$STRIX_ACCOUNT"
-        sel=$(_strix_pick)
-        if [ -n "$sel" ]; then
-          local rest acct
-          STRIX_PROVIDER="''${sel%% *}"   # first field: provider
-          rest="''${sel#* }"               # "account model"
-          acct="''${rest%% *}"             # account letter (or "-" for zai)
-          STRIX_MODEL="''${rest#* }"       # remainder: model
-          # The picked account wins, UNLESS STRIX_ACCOUNT was set on the command
-          # line (STRIX_ACCOUNT=b strix ...) — that stays authoritative.
-          [ "$acct" != "-" ] && [ -z "$preacct" ] && STRIX_ACCOUNT="$acct"
-        fi
+      # The LLM backend is the pooled DeepSeek-V4.1-Flash proxy on loopback
+      # (strix-llm-pool.service). It must be up — refuse with a clear message
+      # rather than let strix die on a connection-refused mid-launch. curl is on
+      # the global PATH; /health/liveliness is LiteLLM's own readiness endpoint.
+      if ! curl -sf -o /dev/null --max-time 3 \
+           "http://127.0.0.1:${toString strixPoolPort}/health/liveliness" 2>/dev/null; then
+        echo "strix: LLM pool not reachable on 127.0.0.1:${toString strixPoolPort} — the strix-llm-pool service isn't up." >&2
+        echo "       Check it with:  systemctl status strix-llm-pool  (and journalctl -u strix-llm-pool)." >&2
+        return 1
       fi
-      provider="''${STRIX_PROVIDER:-opencode}"
       cfg=$(mktemp --tmpdir strix-config.XXXXXX.json) || return 1
       cp ~/.strix/cli-config.json "$cfg" 2>/dev/null || echo '{"env":{}}' >"$cfg"
-      case "$provider" in
-        zai)
-          # GLM Coding Plan over its OpenAI-compatible *coding* endpoint (any
-          # other base URL errors "1113 Insufficient Balance" AND still deducts).
-          # z.ai is chat-completions only, so pin it. glm-5.3-flash default
-          # (cheapest on the cap); STRIX_MODEL=glm-5.4 for the flagship.
-          model="''${STRIX_MODEL:-glm-5.3-flash}"
-          if [ -z "''${ZAI_API_KEY:-}" ]; then
-            echo "strix: ZAI_API_KEY not set — add 'export ZAI_API_KEY=...' to the host's ~/.config/redteam/secrets/env (or run with STRIX_PROVIDER=opencode)." >&2
-            rm -f "$cfg"; return 1
-          fi
-          PYTHONPATH="$pp" \
-          STRIX_TELEMETRY=0 \
-          STRIX_LLM="openai/$model" \
-          STRIX_API_TYPE=chat_completions \
-          LLM_API_BASE="https://api.z.ai/api/coding/paas/v4" \
-          LLM_API_KEY="$ZAI_API_KEY" \
-            command strix --config "$cfg" "$@"
-          rc=$?
-          ;;
-        opencode)
-          # OpenCode Go. Model defaults to deepseek-v4.1-flash; STRIX_MODEL (or
-          # the picker above) selects any model the `opencode_go/` route serves,
-          # e.g. STRIX_MODEL=subq-savant-1.4-free for a free one. Two subscriptions
-          # pooled MANUALLY: STRIX_ACCOUNT=a (default) | b picks the key
-          # (OPENCODE_API_KEY_A / _B from the host secrets share). Run two scans at
-          # once, one per account, or flip when one hits its 5h/weekly limit.
-          local acct key
-          model="''${STRIX_MODEL:-deepseek-v4.1-flash}"
-          acct="''${STRIX_ACCOUNT:-a}"
-          case "$acct" in
-            a) key="''${OPENCODE_API_KEY_A:-''${OPENCODE_API_KEY:-}}" ;;
-            b) key="''${OPENCODE_API_KEY_B:-}" ;;
-            *) echo "strix: unknown STRIX_ACCOUNT '$acct' (use: a | b)." >&2; rm -f "$cfg"; return 1 ;;
-          esac
-          if [ -z "$key" ]; then
-            echo "strix: no OpenCode key for account '$acct' — set OPENCODE_API_KEY_A / _B in the host's ~/.config/redteam/secrets/env." >&2
-            rm -f "$cfg"; return 1
-          fi
-          PYTHONPATH="$pp" \
-          STRIX_TELEMETRY=0 \
-          STRIX_LLM="opencode_go/$model" \
-          OPENCODE_API_KEY="$key" \
-          LLM_EXTRA_HEADERS="{\"x-opencode-session\":\"$(</proc/sys/kernel/random/uuid)\",\"User-Agent\":\"strix-agent\"}" \
-            command strix --config "$cfg" "$@"
-          rc=$?
-          ;;
-        *)
-          echo "strix: unknown STRIX_PROVIDER '$provider' (use: zai | opencode)." >&2
-          rm -f "$cfg"; return 1
-          ;;
-      esac
+      # One backend, by request: DeepSeek-V4.1-Flash via the pool proxy. STRIX_LLM
+      # names the proxy's model group (openai/deepseek); the proxy fans it out
+      # across every pooled key (OpenCode-Go + CommandCode). LLM_API_KEY is the
+      # proxy's master key (loopback-only), not a provider credential — those live
+      # in the proxy. Must match the service's LITELLM_MASTER_KEY (= strixPoolKey).
+      PYTHONPATH="$pp" \
+      STRIX_TELEMETRY=0 \
+      STRIX_LLM="openai/deepseek" \
+      STRIX_API_TYPE=chat_completions \
+      LLM_API_BASE="http://127.0.0.1:${toString strixPoolPort}/v1" \
+      LLM_API_KEY="${strixPoolKey}" \
+        command strix --config "$cfg" "$@"
+      rc=$?
       rm -f "$cfg"
       return $rc
     }
