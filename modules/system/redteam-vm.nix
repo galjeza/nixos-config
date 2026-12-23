@@ -165,9 +165,11 @@ let
   # Per-account caps are the throttle, so the way to scale is more accounts, not a
   # bigger model list. A local LiteLLM proxy (the standard tool for juggling
   # multiple API keys) fronts them all under one `deepseek` group: it round-robins
-  # requests across every key and, when one returns HTTP 429 (usage-limit / rate
-  # limit), cools it down and fails the request over to the others — all mid-scan,
-  # no restart. Strix just points at the proxy; it never sees the individual keys.
+  # requests across every key and, when one is spent, retries the request onto the
+  # others — all mid-scan, no restart. Strix just points at the proxy; it never sees
+  # the individual keys. NB the "spent" signal is HTTP *402* ("limit is used up"),
+  # not 429 — see the retry_policy note below for why that distinction is load-
+  # bearing (a 402 is a BadRequestError, which LiteLLM will not retry unless told).
   #
   # Both providers are generic `openai/` deployments (Bearer auth + a per-account
   # session header: x-opencode-session for OpenCode, CommandCode-Session-Id for
@@ -247,6 +249,24 @@ let
         printf '  num_retries: 3\n'
         printf '  allowed_fails: 1\n'
         printf '  cooldown_time: 300\n'
+        # retry_policy.BadRequestErrorRetries is LOAD-BEARING for provider failover.
+        # The providers do NOT signal an exhausted account with 429 (which LiteLLM
+        # would retry by default) — OpenCode Go returns HTTP *402* ("limit is used
+        # up"), which LiteLLM maps to litellm.BadRequestError, and a BadRequestError
+        # is NOT retried by default. With no retry, the router never re-runs
+        # deployment selection, so a request that lands on an exhausted account dies
+        # on the spot ("No fallback was attempted") instead of shuffling to a healthy
+        # one (e.g. the CommandCode key when both OpenCode keys are spent). Giving
+        # BadRequestError a retry budget flips that on: each retry re-selects and
+        # SKIPS the deployment that just failed, so it walks onto a sibling. The
+        # budget is $n (the pool size) so it can step past every exhausted account —
+        # with k accounts, up to k-1 may be 402-spent at once — and land on the last
+        # healthy one. A policy count takes precedence over num_retries for its error
+        # kind; kinds not listed here still use num_retries (so 5xx/timeout are
+        # unaffected), and RateLimitErrorRetries keeps the original 429 behaviour.
+        printf '  retry_policy:\n'
+        printf '    BadRequestErrorRetries: %d\n' "$n"
+        printf '    RateLimitErrorRetries: 3\n'
         printf 'litellm_settings:\n'
         printf '  drop_params: true\n'
         printf '  telemetry: false\n'
@@ -708,6 +728,13 @@ in
   boot.kernel.sysctl = {
     "net.ipv6.conf.all.disable_ipv6" = 1;
     "net.ipv6.conf.default.disable_ipv6" = 1;
+    # Keep the host virtiofsd's fd use bounded: reclaim cached dentries/inodes
+    # aggressively so the guest sends FORGET sooner, releasing the host fd
+    # virtiofsd holds per looked-up /nix/store inode. Pairs with the raised host
+    # nofile ceiling (fs.nr_open in common.nix) — together they stop the
+    # store-share fd exhaustion that made the guest hit "Error 23 / cannot open
+    # shared object file" mid-scan.
+    "vm.vfs_cache_pressure" = 500;
   };
 
   # ── DNS ─────────────────────────────────────────────────────────────────────
@@ -1040,8 +1067,8 @@ in
 
   # ── Strix LLM pool (LiteLLM proxy over the OpenCode-Go accounts) ─────────────
   # Fronts every OPENCODE_API_KEY_* as one DeepSeek-V4.1-Flash pool on loopback
-  # :${toString strixPoolPort}, round-robining + failing a usage-capped (429)
-  # account over to the rest (see strixLlmPool in the let block). The strix()
+  # :${toString strixPoolPort}, round-robining + retrying a usage-capped (402/429)
+  # account onto the rest (see strixLlmPool in the let block). The strix()
   # wrapper points here and refuses to launch if it's down. Runs as root so it
   # can always read the 9p secrets mount; listens on 127.0.0.1 only. Upstream
   # opencode.ai calls egress through Mullvad with everything else — if the tunnel
@@ -1194,8 +1221,6 @@ in
   # severity_calibration/counterevidence skills still record them, downgraded —
   # it stops the agent *chasing, chaining and writing PoCs* for them.
   environment.etc."strix/access-focus.md".text = ''
-    # Focus: spend budget on real access, not low-severity noise
-
     What matters is whether an attacker can gain real access to the application,
     its data, or its infrastructure, or cross a trust boundary inside it. Spend
     the engagement there — RCE, auth bypass, privilege escalation, broken access
@@ -1206,12 +1231,8 @@ in
 
     Don't spend turns chasing or building PoCs for low-severity web hygiene —
     missing/weak headers, cookie flags, clickjacking, reflected or self XSS,
-    open redirect, rate-limit gaps, TLS nits, low-value CSRF. Note each in one
-    line and move on. Information disclosure (verbose errors, version or user
-    enumeration) is intel, not a finding on its own — use it to reach the access
-    bugs above. Only PoC something below medium when it's a proven link in a
-    chain to real access.
-  '';
+    open redirect, TLS nits, low-value CSRF. Note each in one
+    line and move on. '';
 
   # proxychains config for host tools that ignore ALL_PROXY (used by `rot`/`rotsh`
   # via `proxychains4 -q`). Points at the local rotator; proxy_dns resolves at the
