@@ -87,6 +87,21 @@
     openFirewall = true;
   };
 
+  # File-descriptor ceiling for the redteam-vm's virtiofs store share. The VM
+  # mounts the host /nix/store via virtiofsd, which holds one open fd per store
+  # inode the guest references. A heavy Strix scan (Docker-sandbox churn +
+  # Python) drives that toward the default ~524k ceiling; once virtiofsd is out
+  # of handles the guest can open NO store file — every binary dies with
+  # "Error 23 / cannot open shared object file" and even ssh logins hang.
+  # virtiofsd runs UNPRIVILEGED here (so --inode-file-handles can't help), so we
+  # simply give it far more handles: raise the kernel per-process cap (fs.nr_open)
+  # and the system-wide total (fs.file-max). The `vm` launcher (modules/home/
+  # zsh.nix) prlimit()s itself up to this before boot, so virtiofsd inherits it.
+  boot.kernel.sysctl = {
+    "fs.nr_open" = 8388608;
+    "fs.file-max" = 9437184;
+  };
+
   # /etc/hosts as a real, writable file instead of a symlink into the read-only
   # store. Lime's `clime db-tunnel --hosts` points the RDS hostname at 127.0.0.1
   # with `sudo tee /etc/hosts` while the tunnel runs (so TLS hostname checks
