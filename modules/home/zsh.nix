@@ -312,9 +312,18 @@ in
       # path. Also needs ~/.config/redteam/secrets (mullvad-account + env) — see
       # the header of redteam-vm.nix; `vm` refuses without a valid mullvad-account
       # (vmPreflight above). The ops-* aliases below stay for explicit control.
-      vm = "${opsVault} ensure && ${vmPreflight} && ( cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
+      # Raise THIS shell's fd ceiling before boot so virtiofsd — which holds one
+      # host fd per /nix/store inode the guest references — doesn't exhaust the
+      # default ~524k during a heavy Strix scan (symptom: the guest can't open
+      # any store file, every binary dies "Error 23 / cannot open shared object",
+      # ssh logins hang). The VM + virtiofsd inherit the raised limit; the kernel
+      # cap it climbs to is fs.nr_open (common.nix). `|| true` keeps `vm` working
+      # on a host without that sysctl yet.
+      vm = "sudo ${pkgs.util-linux}/bin/prlimit --pid $$ --nofile=4194304:8388608 2>/dev/null || true; ${opsVault} ensure && ${vmPreflight} && ( cd ${opsDir} && ${buildVm} ) && ${vmUp} && ${sshVm}";
       vm-build = "${opsVault} ensure && ( cd ${opsDir} && ${buildVm} )";
-      vm-ssh = sshVm;
+      # Connect straight into the VM's persistent zellij session "main"
+      # (attach-or-create). `-t` forces a TTY so zellij runs.
+      vm-ssh = "ssh -Y -t ${sshOpts} operator@localhost 'zellij attach -c main'";
       vm-stop = "${sshVm} 'sudo poweroff' 2>/dev/null; sleep 1; pkill -f ops.qcow2 2>/dev/null; echo 'ops VM stopped'";
       vm-reset = "rm -f ${opsDir}/ops.qcow2 ${opsDir}/vm.log && echo 'wiped ops.qcow2 + vm.log — next run is a fresh box (vault kept; ops-wipe destroys it)'";
 
