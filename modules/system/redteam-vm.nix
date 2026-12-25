@@ -240,6 +240,16 @@ let
     - Close out-of-scope classes in the coverage ledger with one not-applicable line; no coverage-closure or residual sweeps for them.
     - Time-box WAF and challenge workarounds. If the storefront stays unreachable, move to the origin, other hosts, apps and archives rather than grinding the challenge.
     - Once access is proven, spend what is left turning it into the goals above (admin, DB, secrets, adjacent hosts) instead of returning to checklist coverage.
+
+    # Stop the moment the shop is taken — hand back to the operator
+
+    This overrides the budget rule above: the goal is ONE proven takeover, then the operator drives. The instant any agent (you or a sub-agent) has a PROVEN success objective from the top of this file — admin/backoffice access, code execution or file write, database read, control of what visitors see, control-plane/infrastructure access, or secrets that directly grant one of these — treat the engagement as won and STOP rather than continuing or hunting for more:
+
+    - Do not spawn any new sub-agents, and tell every running sub-agent to stop. Do not start new scans, expand coverage, or chase further findings.
+    - Record the proven finding clearly: exactly what it is, the steps to reproduce it, and what access it grants.
+    - Then call `wait_for_user` to hand control to the operator and wait for instructions. Do NOT call `finish_scan` or otherwise end the run — the operator will guide the next steps (deeper exploitation, pivoting to the other goals) manually from here.
+
+    One proven takeover is the stop signal, even if other agents are mid-task.
   '';
 
   litellmProxyEnv = pkgs.python3.withPackages (
@@ -1396,6 +1406,20 @@ in
     # strix …` still overrides it; the strix() child inherits it from this shell.
     : "''${STRIX_SANDBOX_EXECUTION_TIMEOUT:=300}"
     export STRIX_SANDBOX_EXECUTION_TIMEOUT
+
+    # Context-window cap. Strix sizes the window from litellm.get_model_info() of
+    # STRIX_LLM, which is "openai/deepseek" (the pool group) — litellm can't
+    # resolve it, so Strix falls back to STRIX_CONTEXT_FALLBACK_TOKENS (its own
+    # default 200k). The opencode-go / CommandCode coding endpoints ADVERTISE 1M
+    # context but enforce far less, so at a 200k target Strix let history grow past
+    # the real cap and the provider 400'd ("more tokens than this model's maximum
+    # context length"; it surfaces as a litellm BadRequestError, which Strix's
+    # reactive compaction doesn't catch, so the run just stops). Cap the window low
+    # enough that input + reserved output stays under the real limit. Default-
+    # assigned, so the secrets `env` or an inline override still wins; lower it
+    # further if 400s return.
+    : "''${STRIX_CONTEXT_FALLBACK_TOKENS:=120000}"
+    export STRIX_CONTEXT_FALLBACK_TOKENS
 
     # ── Rotating-exit helpers for YOUR manual tools ───────────────────────────
     # `rot <cmd>` runs one command through the local rotating SOCKS proxy (a fresh
