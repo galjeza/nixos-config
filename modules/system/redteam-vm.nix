@@ -186,9 +186,63 @@ let
   # single-user VM and guards nothing external (provider keys live in secrets/env) —
   # so a fixed literal in the repo is fine; it just has to match on both ends.
   strixPoolKey = "sk-strixpool-f6ec8dae33c15529cb1085e5cd5d486a19cc39c7ef735997d53182c5f9936961";
+
+  # Access-focus instruction, passed inline by the strix() wrapper as a single
+  # --instruction arg (default ON; STRIX_FOCUS=0 or your own --instruction skips
+  # it). Deliberately NEGATIVE-ONLY: it says what NOT to burn budget on and
+  # leaves the "what to do" to Strix's scan-mode skills. Keep it free of shell
+  # metacharacters (no " $ ` or ''${) — it is interpolated into a double-quoted
+  # shell arg in environment.interactiveShellInit.
+  strixInstruction = "Do not spend turns, tokens, or subagents on low-value web hygiene: missing or weak security headers, cookie flags, clickjacking, CORS niceties, reflected or self XSS, open redirects, TLS and cipher nits, and low-value CSRF. Note any such thing in one line and move on, without a proof-of-concept and without chaining agents onto it. ";
+
   litellmProxyEnv = pkgs.python3.withPackages (
     ps: [ ps.litellm ] ++ ps.litellm.optional-dependencies.proxy
   );
+  # LiteLLM pre-call hook that neutralises DeepSeek's "empty content" 400.
+  # DeepSeek-V4.1-Flash is a reasoning model: an assistant turn truncated at
+  # max_tokens while still *reasoning* comes back as content:"" + reasoning_content,
+  # and the client stores + replays that empty-content message (most visibly during
+  # context compaction, which re-sends the whole history). DeepSeek rejects an
+  # empty-STRING content with `invalid_request_error, param: messages[N].content`
+  # — and BOTH resellers forward to the same DeepSeek, so every pooled account
+  # rejects it identically and the agent is wedged (its history replays the bad
+  # message every turn). DeepSeek accepts " " or null, so rewrite blanks: null when
+  # the turn carries tool_calls (valid), else a single space. Registered via
+  # litellm_settings.callbacks and put on PYTHONPATH by the service below.
+  strixSanitizer = pkgs.writeTextDir "strix_sanitize.py" ''
+    from litellm.integrations.custom_logger import CustomLogger
+
+    def _fix(messages):
+        if not isinstance(messages, list):
+            return
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            c = m.get("content", None)
+            has_tc = bool(m.get("tool_calls"))
+            if c is None:
+                continue  # already valid (e.g. assistant + tool_calls)
+            if isinstance(c, str):
+                if c.strip() == "":
+                    m["content"] = None if has_tc else " "
+            elif isinstance(c, list):
+                text_ok = any(
+                    isinstance(p, dict) and str(p.get("text", "")).strip()
+                    for p in c
+                )
+                if len(c) == 0 or not text_ok:
+                    m["content"] = None if has_tc else " "
+
+    class ContentSanitizer(CustomLogger):
+        async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+            try:
+                _fix(data.get("messages"))
+            except Exception:
+                pass
+            return data
+
+    handler = ContentSanitizer()
+  '';
   # Launcher: build the router config from whatever OPENCODE_API_KEY_* and
   # COMMANDCODE_API_KEY_* are in the secrets env (one pooled deployment each — keys
   # referenced as os.environ/… so they never land in the config file), then run the
@@ -270,6 +324,10 @@ let
         printf 'litellm_settings:\n'
         printf '  drop_params: true\n'
         printf '  telemetry: false\n'
+        # Pre-call hook that rewrites empty-string message content so DeepSeek's
+        # reasoning-truncated assistant turns don't 400 the whole request
+        # (strixSanitizer; its dir is on PYTHONPATH via the service environment).
+        printf '  callbacks: ["strix_sanitize.handler"]\n'
         # No general_settings.master_key: the proxy binds 127.0.0.1 only, inside a
         # single-user disposable VM, and Docker sandbox containers reach the VM
         # host via the bridge gateway, never its loopback — so proxy auth buys
@@ -1086,6 +1144,9 @@ in
       HOME = "/root";
       LITELLM_LOCAL_MODEL_COST_MAP = "True";
       SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+      # Makes strix_sanitize.py (the empty-content pre-call hook) importable for
+      # the litellm_settings.callbacks entry in the generated config.
+      PYTHONPATH = "${strixSanitizer}";
       # Strong master key (LiteLLM refuses to start without one / rejects weak ones);
       # the strix() wrapper sends this same value as LLM_API_KEY. Loopback-only token.
       LITELLM_MASTER_KEY = strixPoolKey;
@@ -1214,25 +1275,14 @@ in
     Run it twice: `mullvad_exit_ip` must be true and the `ip` should differ.
   '';
 
-  # Access-focus doctrine, injected as --instruction-file by the strix() wrapper
-  # (default on; see the wrapper for the override/STRIX_FOCUS=0 escape hatch).
-  # Steers budget toward findings that gain real access and away from cataloguing
-  # low-severity web noise. It does NOT mute low-sev findings — Strix's
-  # severity_calibration/counterevidence skills still record them, downgraded —
-  # it stops the agent *chasing, chaining and writing PoCs* for them.
-  environment.etc."strix/access-focus.md".text = ''
-    What matters is whether an attacker can gain real access to the application,
-    its data, or its infrastructure, or cross a trust boundary inside it. Spend
-    the engagement there — RCE, auth bypass, privilege escalation, broken access
-    control / IDOR, injection reaching data or execution, SSRF to
-    internal/metadata/credentials, exposed secrets, and business-logic flaws
-    yielding money, data, or account takeover. One genuine access or
-    data-compromise finding is worth more than a long list of hygiene nits.
-
-    Don't spend turns chasing or building PoCs for low-severity web hygiene —
-    missing/weak headers, cookie flags, clickjacking, reflected or self XSS,
-    open redirect, TLS nits, low-value CSRF. Note each in one
-    line and move on. '';
+  # Access-focus doctrine now lives inline in the strix() wrapper as a single
+  # --instruction string (strixInstruction in the let block above), not an
+  # /etc/strix/access-focus.md file. It is deliberately negative-only — it names
+  # the low-value web hygiene NOT to spend budget on, and leaves the "what to do"
+  # to Strix's own scan-mode skills. Default ON; STRIX_FOCUS=0 or your own
+  # --instruction suppresses it. It does NOT mute low-sev findings (Strix's
+  # severity_calibration/counterevidence skills still record them, downgraded) —
+  # it stops the agent chasing, chaining and writing PoCs for them.
 
   # proxychains config for host tools that ignore ALL_PROXY (used by `rot`/`rotsh`
   # via `proxychains4 -q`). Points at the local rotator; proxy_dns resolves at the
@@ -1349,17 +1399,16 @@ in
         *" --skills "*|*" --skills="*) : ;;
         *) set -- --skills operator/ip_rotation "$@" ;;
       esac
-      # Access-focus doctrine: steer the threat model toward findings that gain
-      # real access (RCE / auth bypass / privesc / IDOR-at-scale / injection-to-
-      # data / SSRF-to-internal / business logic) and away from spending budget
-      # chasing, chaining or writing up reflected-XSS/open-redirect/header noise
-      # (/etc/strix/access-focus.md). Default ON (clients want "can someone get
-      # in", not a weakness catalogue). Suppressed when you supply your own
-      # --instruction/--instruction-file, or set STRIX_FOCUS=0 for a run.
+      # Access-focus doctrine, passed inline as a single --instruction string
+      # (strixInstruction in the let block). Negative-only: it names the low-value
+      # web hygiene NOT to spend budget chasing, chaining or writing up, and leaves
+      # the "what to do" to Strix's scan-mode skills. Default ON (we want "can
+      # someone get in", not a weakness catalogue). Suppressed when you supply your
+      # own --instruction/--instruction-file, or set STRIX_FOCUS=0 for a run.
       case " $* " in
         *" --instruction "*|*" --instruction="*|*" --instruction-file "*|*" --instruction-file="*) : ;;
-        *) [ "''${STRIX_FOCUS:-1}" != 0 ] && [ -r /etc/strix/access-focus.md ] \
-             && set -- --instruction-file /etc/strix/access-focus.md "$@" ;;
+        *) [ "''${STRIX_FOCUS:-1}" != 0 ] \
+             && set -- --instruction "${strixInstruction}" "$@" ;;
       esac
       # Raise the per-agent step budget from Strix's default 500 so deep scans
       # aren't force-stopped mid-work (one turn = one model response + its tool

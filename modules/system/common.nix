@@ -300,6 +300,13 @@
   services.gvfs.enable = true; # trash, mounting, smb/sftp/mtp (phones) in the side pane
   services.tumbler.enable = true; # thumbnails: images, video, pdf, fonts
 
+  # Secret service (org.freedesktop.secrets), which Claude Desktop needs to stay
+  # signed in. Autologin means no password ever reaches PAM to unlock the
+  # keyring, so it prompts once per boot unless it is created with an empty
+  # password. Its SSH agent (on by default with it) is not wanted.
+  services.gnome.gnome-keyring.enable = true;
+  services.gnome.gcr-ssh-agent.enable = false;
+
   # nix-ld: allow dynamically linked FHS binaries (e.g. prebuilt Electron) to run.
   programs.nix-ld = {
     enable = true;

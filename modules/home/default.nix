@@ -13,7 +13,6 @@
     ./gtk.nix
     ./hermes.nix
     ./lazygit.nix
-    ./linear-worker.nix
     ./llm-clients.nix
     ./meld.nix
     ./neovim.nix
