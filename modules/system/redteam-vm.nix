@@ -210,13 +210,17 @@ let
   # so a fixed literal in the repo is fine; it just has to match on both ends.
   strixPoolKey = "sk-strixpool-f6ec8dae33c15529cb1085e5cd5d486a19cc39c7ef735997d53182c5f9936961";
 
-  # Access-focus instruction, passed inline by the strix() wrapper as a single
-  # --instruction arg (default ON; STRIX_FOCUS=0 or your own --instruction skips
-  # it). Deliberately NEGATIVE-ONLY: it says what NOT to burn budget on and
-  # leaves the "what to do" to Strix's scan-mode skills. Keep it free of shell
-  # metacharacters (no " $ ` or ''${) — it is interpolated into a double-quoted
-  # shell arg in environment.interactiveShellInit.
-  strixInstruction = "Do not spend turns, tokens, or subagents on low-value web hygiene: missing or weak security headers, cookie flags, clickjacking, CORS niceties, reflected or self XSS, open redirects, TLS and cipher nits, and low-value CSRF. Note any such thing in one line and move on, without a proof-of-concept and without chaining agents onto it. ";
+  # Default Strix instruction: the task + guardrails the agent runs under. The
+  # strix() wrapper injects it as --instruction-file /etc/strix/instruction.md
+  # (default ON; STRIX_FOCUS=0, or your own --instruction/--instruction-file for a
+  # run, skips it). A FILE (written from this string via environment.etc below),
+  # not an inline --instruction arg, so the text can carry markdown, backticks and
+  # newlines with no shell-metacharacter escaping.
+  strixInstruction = ''
+    - **Cleanup:** help you prepare the removal of what the genlabs run left behind. That means the `.user.ini` auto-prepend loader, and re-enabling `00-btcpay-lock.php` and `00-gl-btcpay-canary.php`, which were left as `*.disabled-20261222-225128`.
+    - **Guardrails:** write a constraint for the agent that rules out persistence, payment-setting changes and escalation after a finding is proven.
+    - **Scratch files:** delete `/tmp/opencode/strix_analysis` if you want.
+  '';
 
   litellmProxyEnv = pkgs.python3.withPackages (
     ps: [ ps.litellm ] ++ ps.litellm.optional-dependencies.proxy
@@ -1299,14 +1303,11 @@ in
     Run it twice: `mullvad_exit_ip` must be true and the `ip` should differ.
   '';
 
-  # Access-focus doctrine now lives inline in the strix() wrapper as a single
-  # --instruction string (strixInstruction in the let block above), not an
-  # /etc/strix/access-focus.md file. It is deliberately negative-only — it names
-  # the low-value web hygiene NOT to spend budget on, and leaves the "what to do"
-  # to Strix's own scan-mode skills. Default ON; STRIX_FOCUS=0 or your own
-  # --instruction suppresses it. It does NOT mute low-sev findings (Strix's
-  # severity_calibration/counterevidence skills still record them, downgraded) —
-  # it stops the agent chasing, chaining and writing PoCs for them.
+  # The default Strix instruction, written to /etc/strix/instruction.md (content
+  # in strixInstruction, in the let block above). The strix() wrapper passes it as
+  # --instruction-file /etc/strix/instruction.md unless you supply your own
+  # --instruction/--instruction-file or set STRIX_FOCUS=0 for a run.
+  environment.etc."strix/instruction.md".text = strixInstruction;
 
   # proxychains config for host tools that ignore ALL_PROXY (used by `rot`/`rotsh`
   # via `proxychains4 -q`). Points at the local rotator; proxy_dns resolves at the
@@ -1423,16 +1424,14 @@ in
         *" --skills "*|*" --skills="*) : ;;
         *) set -- --skills operator/ip_rotation "$@" ;;
       esac
-      # Access-focus doctrine, passed inline as a single --instruction string
-      # (strixInstruction in the let block). Negative-only: it names the low-value
-      # web hygiene NOT to spend budget chasing, chaining or writing up, and leaves
-      # the "what to do" to Strix's scan-mode skills. Default ON (we want "can
-      # someone get in", not a weakness catalogue). Suppressed when you supply your
-      # own --instruction/--instruction-file, or set STRIX_FOCUS=0 for a run.
+      # Default instruction (the task + guardrails), injected as --instruction-file
+      # /etc/strix/instruction.md (content in strixInstruction / environment.etc).
+      # Default ON; suppressed when you supply your own --instruction/
+      # --instruction-file, or set STRIX_FOCUS=0 for a run.
       case " $* " in
         *" --instruction "*|*" --instruction="*|*" --instruction-file "*|*" --instruction-file="*) : ;;
         *) [ "''${STRIX_FOCUS:-1}" != 0 ] \
-             && set -- --instruction "${strixInstruction}" "$@" ;;
+             && set -- --instruction-file /etc/strix/instruction.md "$@" ;;
       esac
       # Raise the per-agent step budget from Strix's default 500 so deep scans
       # aren't force-stopped mid-work (one turn = one model response + its tool
