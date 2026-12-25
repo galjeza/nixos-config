@@ -156,6 +156,29 @@ let
   };
   opencodeConfig = pkgs.writeText "opencode.json" (builtins.toJSON llmClients.opencodeConfig);
 
+  # opencode reuses a single shared background server (`serve --service`). If one
+  # gets spawned before the secrets env is in its environment (a boot-time race —
+  # it has happened), it has NO provider keys, and every later `opencode` that
+  # reuses it sees only the free `opencode/*` + ollama models: no `opencode-go`,
+  # no z.ai GLM. Wrap opencode so each launch drops any *keyless* shared server
+  # first; this key-loaded invocation then spawns a fresh keyed one. Only servers
+  # missing OPENCODE_API_KEY are killed, so a healthy keyed one is never touched.
+  opencodeOps = pkgs.symlinkJoin {
+    name = "opencode-ops-${pkgs.opencode.version}";
+    paths = [ pkgs.opencode ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/opencode --run '
+        for __p in $(${pkgs.procps}/bin/pgrep -f "[.]opencode-wrapped.* serve" 2>/dev/null); do
+          ${pkgs.gnugrep}/bin/grep -q "^OPENCODE_API_KEY=" "/proc/$__p/environ" 2>/dev/null \
+            || kill "$__p" 2>/dev/null
+        done
+        unset __p
+      '
+    '';
+    inherit (pkgs.opencode) meta;
+  };
+
   # ── Strix LLM backend: a pool of DeepSeek-V4.1-Flash accounts ───────────────
   # Strix uses ONE model only — DeepSeek-V4.1-Flash — pooled across however many
   # subscriptions you own, on TWO providers that both serve it over a plain
@@ -1014,7 +1037,8 @@ in
     fzf # general fuzzy selection
     python3
     uv # Strix installs with `uv tool install strix-agent`
-    opencode # AI coding agent. Providers: the built-in `zai-coding-plan`
+    opencodeOps # AI coding agent (wrapped: drops a keyless shared server — see
+    # opencodeOps above). Providers: the built-in `zai-coding-plan`
     # (z.ai GLM, reads ZHIPU_API_KEY from the secrets share, sourced below),
     # `opencode-go` (DeepSeek-V4.1-Flash etc. on account A — OPENCODE_API_KEY is
     # surfaced from OPENCODE_API_KEY_A in interactiveShellInit below), and
