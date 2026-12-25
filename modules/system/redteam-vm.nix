@@ -217,9 +217,29 @@ let
   # not an inline --instruction arg, so the text can carry markdown, backticks and
   # newlines with no shell-metacharacter escaping.
   strixInstruction = ''
-    - **Cleanup:** help you prepare the removal of what the genlabs run left behind. That means the `.user.ini` auto-prepend loader, and re-enabling `00-btcpay-lock.php` and `00-gl-btcpay-canary.php`, which were left as `*.disabled-20261222-225128`.
-    - **Guardrails:** write a constraint for the agent that rules out persistence, payment-setting changes and escalation after a finding is proven.
-    - **Scratch files:** delete `/tmp/opencode/strix_analysis` if you want.
+    # Objective: take over the shop, not grade it
+
+    These targets are online stores. The engagement succeeds when we can demonstrate any one of the following, and that is where the budget belongs:
+
+    - Admin/backoffice access to the store (WP-Admin, OpenCart/PrestaShop/Shopify backoffice): auth bypass, exposed or default credentials, forged sessions, unauthenticated admin actions.
+    - Code execution or file write on the web server.
+    - Database read: SQL injection, exposed database, APIs that return raw data.
+    - Control over what visitors see: editing pages, products or templates, plugin installs, cache poisoning.
+    - Infrastructure and control plane: hosting panel, phpMyAdmin, webmail, staging/dev, git/CI, internal APIs, exposed service ports, payment/crypto portals (e.g. BTCPay).
+    - Secrets: payment-gateway keys and admin consoles, SMTP, cloud/DB credentials — from JS bundles, error logs, .git, source backups, env files, installers, mobile apps, API docs.
+
+    Anything that does not lead to one of these is out of scope. Do not spend turns, sub-agents or PoCs on:
+
+    - Pricing, cart and checkout logic: negative quantity, price/fee/shipping/currency tampering, coupons, marking an order paid, duplicate-order races, stock. Never place a real order to prove one.
+    - Customer-to-customer access: another customer's orders, address, wishlist, cart, tickets or PII. Same for customer account hygiene: enumeration, rate limits, lockout, CAPTCHA, session handling, OTP and reset-token quirks. Pick these up only if the same flaw reaches a staff/admin account or changes site content.
+    - XSS, CSRF, open redirect, headers and TLS, except as a working step toward an admin session.
+    - Version or CVE exposure without a demonstrated path to admin or RCE; treat it as a lead.
+
+    Budget rules:
+    - If a lead turns out to be customer-level or price-level, leave a one-line note and move on. No validator, follow-up or deep-dive agents for it.
+    - Close out-of-scope classes in the coverage ledger with one not-applicable line; no coverage-closure or residual sweeps for them.
+    - Time-box WAF and challenge workarounds. If the storefront stays unreachable, move to the origin, other hosts, apps and archives rather than grinding the challenge.
+    - Once access is proven, spend what is left turning it into the goals above (admin, DB, secrets, adjacent hosts) instead of returning to checklist coverage.
   '';
 
   litellmProxyEnv = pkgs.python3.withPackages (
