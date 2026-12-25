@@ -1563,8 +1563,21 @@ in
   ];
 
   # ── VM sizing / console ─────────────────────────────────────────────────────
-  virtualisation.memorySize = 12288; # 12 GiB
-  virtualisation.cores = 4;
+  virtualisation.memorySize = 24576; # 24 GiB (host has 31 GiB; the VM gets the
+  # lion's share since the desktop runs nothing else heavy — turn the VM off
+  # (vm-stop) before gaming to hand the RAM back). Host keeps ~7 GiB + its own
+  # swap/zram, so clickhouse/mysql/sway stay comfortable.
+  virtualisation.cores = 6; # 6 of the 5800X's 16 threads (was 4; the Strix
+  # sandbox churn + 2 concurrent scans drove the 4-core run queue to load ~37).
+  # The guest has NO swap device — redteam-vm.nix does not import common.nix, so
+  # it misses the host zramSwap. Under a heavy scan that left nowhere to spill and
+  # the guest OOM-killed Chromium in a loop *at* the RAM cap (the real cause of the
+  # thrash, not the cap itself). zram is a compressed in-RAM swap safety valve:
+  # bursts compress instead of triggering the OOM killer. 25% keeps it modest.
+  zramSwap = {
+    enable = true;
+    memoryPercent = 25;
+  };
   # Root overlay (ops.qcow2) cap. 8 GB was too small: Docker's Strix-sandbox +
   # Caido images, the uv-installed CPython 3.12 + strix-agent wheels, and the
   # per-scan ~/strix_runs all land here and filled it (ENOSPC mid-scan). The
